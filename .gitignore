@@ -1,0 +1,7 @@
+/demo/lk/
+/demo/tools/
+/demo/*.log
+/demo/*.i
+/demo/*.txt
+/demo/mp.product.c
+__pycache__/
