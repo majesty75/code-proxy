@@ -5,7 +5,12 @@ import os, shutil, subprocess, time, re
 root = Path(__file__).resolve().parent
 elf = root / 'lk/build-qemu-virt-arm64-test/lk.elf'
 names = {'mp_sync_exec', 'mp_mbx_generic_irq', 'count_hit'}
-nm = subprocess.check_output(['/Library/Developer/CommandLineTools/usr/bin/llvm-nm', '-n', elf], text=True)
+nm_tool = shutil.which('llvm-nm')
+if not nm_tool and shutil.which('xcrun'):
+    nm_tool = subprocess.check_output(['xcrun', '--find', 'llvm-nm'], text=True).strip()
+if not nm_tool:
+    raise SystemExit('Install LLVM so llvm-nm is available in the analysis environment.')
+nm = subprocess.check_output([nm_tool, '-n', elf], text=True)
 symbols = {int(pc, 16): name for pc, _, name in re.findall(r'^([a-f0-9]+) (\w) (\S+)$', nm, re.M) if name in names}
 assert set(symbols.values()) == names
 qemu = os.environ.get('QEMU_SYSTEM_AARCH64') or shutil.which('qemu-system-aarch64')

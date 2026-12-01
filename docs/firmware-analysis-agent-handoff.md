@@ -8,6 +8,49 @@ The controller was described as having five Arm Cortex-M7 processing cores with 
 
 **Delivery order:** establish product selection, validate semantic navigation, resolve one IPC handoff, then add runtime evidence if available. The first three steps are useful without an emulator. Keep proprietary sources, extracted snippets, indexes, traces, and model inference within the project's local environment. Use primary documentation for tooling questions without including firmware content in external queries. The original FineTune project records its local-source and confidentiality decisions in its DECISIONS.md.
 
+## Start here on Windows
+
+Use Windows as the engineering workstation. The controller still executes Arm firmware and the original tester uses the Linux kernel. Choose the analysis environment from the **production compiler and SDK**. A Windows workstation with WSL 2 gives you two practical routes.
+
+| Where the production build works | Where to run the tools |
+|---|---|
+| Linux SDK supported in WSL 2 | Build, preprocess, index with clangd and run Serena inside the same WSL distribution. Keep the checkout and generated files in its Linux filesystem. Launch the editor in WSL mode. |
+| Windows-only vendor IDE, compiler or licensed SDK | Build and preprocess in the vendor's Windows developer shell. Run Windows clangd and Serena against the Windows database. Use WSL independently for the public demo. |
+| Only an ELF and debug symbols are available | Source navigation still requires the matching source and configuration. The ELF can be moved to the Renode host together with its platform model. Record its hash before and after transfer. |
+
+From **PowerShell**, list the installed distributions and enter the intended WSL 2 environment. Replace Ubuntu with the installed distribution name. [Microsoft WSL commands](https://learn.microsoft.com/en-us/windows/wsl/basic-commands)
+
+```powershell
+wsl --list --verbose
+wsl --distribution Ubuntu
+```
+
+For the **public demo** on Ubuntu in WSL, install prerequisites in that distribution and run the following from its checkout. The shell scripts use Linux LLVM and QEMU with software emulation. Expected evidence is seven passing guest tests and the callback observed on both guest CPUs. Record tool versions and any build errors. The original verified execution was on macOS.
+
+```bash
+sudo apt update
+sudo apt install build-essential clang clangd llvm lld unifdef qemu-system-arm git python3
+cd demo
+git clone https://github.com/littlekernel/lk.git lk
+git -C lk checkout --detach eb22a08f10ec147b2522f7f1de35112572e035ad
+./build.sh
+python3 inspect_source.py
+python3 run.py
+```
+
+For **private firmware built natively on Windows**, first capture the exact production build as described below. Use the vendor's own preprocess-only switch. Preserve Windows working directories, response-file encoding and argument quoting. Avoid passing a Windows command string through POSIX shell tokenization. In the vendor's PowerShell environment, this checks whether clangd can parse one representative source using the captured database:
+
+```powershell
+$DbDir = 'C:\fw-build\product-A\host-interface'
+$Unit = 'C:\firmware\src\actual-handler.c'
+Get-Command clangd
+clangd "--check=$Unit" "--compile-commands-dir=$DbDir" --log=verbose
+```
+
+Replace both paths. Inspect the selected command and require one known active handler and one known excluded implementation before calling preprocessing successful. A Windows database can contain drive letters, SDK paths and generated headers that a Linux parser cannot resolve. For WSL indexing, prefer regenerating the database with a supported Linux toolchain and comparing its preprocessor result against the production result. If only the Windows toolchain reproduces the build, keep its output authoritative.
+
+For **scip-clang**, check the pinned release and run `uname -m` inside WSL. Upstream lists x86-64 Linux binaries. On Windows Arm64, check tool availability separately. For **Serena**, launch the server and clangd in the environment containing the database. A Windows MCP client can start a Linux installation using `wsl.exe -d Ubuntu --exec /absolute/path/to/serena start-mcp-server --project /absolute/linux/workspace`. For **Renode**, choose a supported installation and first run a bundled board example there. Windows vendor ETM capture tools can stay on their supported host; export decoded records or trace files for offline analysis. Verify USB probe and Linux UFS-device access independently before treating WSL as a hardware tester. [scip-clang platforms](https://github.com/sourcegraph/scip-clang#supported-platforms) · [Serena C/C++ setup](https://oraios.github.io/serena/03-special-guides/cpp_setup.html) · [Renode installation](https://renode.readthedocs.io/en/latest/introduction/installing.html)
+
 ## Reference result you can replay on this Mac
 
 The demo uses Little Kernel at commit `eb22a08f10ec147b2522f7f1de35112572e035ad`. It boots a debug-symbolized Arm64 kernel on two emulated Cortex-A76 CPUs using the workspace's QEMU. This demonstrates source selection, a real cross-core queue, an interrupt, and an indirect callback. It uses a different Arm profile and device model from the UFS product. [Upstream source at the tested revision](https://github.com/littlekernel/lk/tree/eb22a08f10ec147b2522f7f1de35112572e035ad)
