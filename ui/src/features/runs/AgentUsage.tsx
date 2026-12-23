@@ -3,8 +3,13 @@ import { StackedBar } from '../../components/charts'
 import type { Agent, AgentUsage as Used, Rates, Receipt } from '../../lib/api'
 import { cost, count, money, tokens } from './metrics'
 
-const AGENTS: Record<Agent, string> = { triage: 'Triage agent', summary: 'Summary agent' }
-const agents = Object.keys(AGENTS) as Agent[]
+const AGENTS: Record<Agent, string> = {
+  triage: 'Triage agent',
+  summary: 'Summary agent',
+  links: 'Link agent',
+}
+/** The link agent is not a part of a run, so it is only listed once it was used. */
+const shown = (used: Used) => (Object.keys(AGENTS) as Agent[]).filter((key) => key !== 'links' || used.links)
 const LOCAL = ['Orchestrator', 'Coverage agent']
 
 /** Older runs only know a total, and only the triage agent existed then. */
@@ -29,7 +34,7 @@ export function UsageTable({ used, rates }: { used: Used; rates: Rates }) {
           <td>—</td>
         </tr>
       ))}
-      {agents.map((key) => {
+      {shown(used).map((key) => {
         const u = used[key]
         return (
           <tr key={key}>

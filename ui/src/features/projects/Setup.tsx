@@ -1,9 +1,11 @@
 import { useState } from 'react'
-import { Badge, Button, Heading, Input, Notice, Panel, Select, Tabs, Toggle } from '../../components/ui'
+import { Badge, Button, Heading, Input, Notice, Select, Tabs, Toggle } from '../../components/ui'
 import { navigate } from '../../app/navigation'
-import { api, type Project, type Settings, type Hit } from '../../lib/api'
+import { api, type LinkJob, type Project, type Settings } from '../../lib/api'
 import { useAction } from '../../lib/async'
 import { Cores, type SaveSettings } from './Cores'
+import { CodeSearch } from './CodeSearch'
+import { LinkRules } from './LinkRules'
 import { Policy } from './Policy'
 import { Binaries, Images } from './Files'
 import { PathField } from './ProjectList'
@@ -14,10 +16,11 @@ type Props = {
   canPick: boolean
   refresh: () => Promise<void>
   problem: string
+  links: LinkJob | null
   initial?: string
 }
 
-export function Setup({ project: p, refresh, canPick, problem, initial }: Props) {
+export function Setup({ project: p, refresh, canPick, problem, links, initial }: Props) {
   const [tab, select] = useState<(typeof tabs)[number]>(tabs[Number(initial)] ?? tabs[0])
   const [saved, notify] = useState('')
   const save: SaveSettings = async (settings) => {
@@ -53,14 +56,19 @@ export function Setup({ project: p, refresh, canPick, problem, initial }: Props)
           <>
             <Source p={p} canPick={canPick} refresh={refresh} />
             <Cores project={p} save={save} canPick={canPick} />
-            <Search project={p} />
+            <CodeSearch project={p} />
             <RemoveProject project={p} refresh={refresh} />
           </>
         )}
         {tab === 'AXF files' && <Images project={p} refresh={refresh} />}
         {tab === 'Drivers & testers' && <Binaries project={p} refresh={refresh} />}
         {tab === 'Recording' && <Recording settings={p.settings} save={save} canPick={canPick} />}
-        {tab === 'Agents' && <Policy settings={p.settings} save={save} problem={problem} />}
+        {tab === 'Agents' && (
+          <>
+            <Policy settings={p.settings} save={save} problem={problem} />
+            <LinkRules project={p} job={links} problem={problem} />
+          </>
+        )}
       </div>
     </>
   )
@@ -114,55 +122,6 @@ function Source({ p, refresh, canPick }: { p: Project; refresh: Props['refresh']
       </div>
       <Notice>{error}</Notice>
     </div>
-  )
-}
-function Search({ project }: { project: Project }) {
-  const [q, set] = useState('')
-  const [code, choose] = useState('firmware')
-  const [hits, show] = useState<Hit[]>()
-  const { execute, error, pending } = useAction()
-  return (
-    <details>
-      <summary>Source search</summary>
-      <form
-        className="stack pad"
-        onSubmit={(e) => {
-          e.preventDefault()
-          execute(async () =>
-            show(
-              await api<Hit[]>(
-                'GET',
-                'projects/' + project.id + '/search?' + new URLSearchParams({ q, code }),
-              ),
-            ),
-          )
-        }}
-      >
-        <div className="row">
-          <select aria-label="Source index" value={code} onChange={(e) => choose(e.target.value)}>
-            <option value="firmware">Firmware</option>
-            <option value="tester">Tester</option>
-          </select>
-          <input
-            aria-label="Search code"
-            placeholder="Enter symbol or text"
-            required
-            value={q}
-            onChange={(e) => set(e.target.value)}
-          />
-          <Button disabled={pending} type="submit">
-            Search
-          </Button>
-        </div>
-        <Notice>{error}</Notice>
-        {hits?.length === 0 && <p>No matches</p>}
-        {hits?.map((h, i) => (
-          <Panel key={i} title={h.file + ' · ' + h.first}>
-            <pre className="pad scroll">{h.text}</pre>
-          </Panel>
-        ))}
-      </form>
-    </details>
   )
 }
 function RemoveProject({ project, refresh }: Pick<Props, 'project' | 'refresh'>) {

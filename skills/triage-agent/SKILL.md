@@ -24,14 +24,38 @@ Your answer is a hypothesis with evidence. "Unknown" is a correct answer when th
 | Tool | Purpose |
 |---|---|
 | `get_gap()` | Your gap: lines, function, image, cores, source, the recordings it is based on, and whether the UfsTester source is available |
-| `get_nearest_hit()` | The closest lines before and after the gap that ran, with their recordings. If nothing of the function ran: the functions that contain its name, and whether they ran. That can be a call, a table entry or a comment, so read the lines |
-| `get_source_span(file, first, last, code)` | Source with line numbers, up to 200 lines. Each line of code says `ran`, `partly`, `missed` or `unknown`. `code` is `firmware` (default) or `tester` |
-| `search_source(text)` | Ranked functions and declarations from the source index. Matches names, parts of names and words in comments, not meaning, so try the firmware's own terms and abbreviations |
-| `search_tests(text)` | The same search in the UfsTester source. Only available when the project has that folder |
-| `find_runs_hitting(symbol)` | Recordings that reached a function, with their command lines. A command can hold several test cases, so this does not prove which case reached it |
+| `get_nearest_hit()` | The closest lines before and after the gap that ran, with their recordings. If nothing of the function ran: its callers and what holds its address |
+| `function(name, file, line)` | One function: source, which images contain it, whether it ran and in which recordings, its callers, the tables and functions that hold its address, what it calls, and where it calls through a pointer. If several functions have the name, ask again with the file |
+| `symbol(name)` | A variable, field, macro, enumerator or type: its definition, the value a macro had in the build, and every place that writes, tests, calls or reads it |
+| `search(text, code)` | Ranked functions and declarations. Matches names, parts of names and words in comments, not meaning, so try the firmware's own terms and abbreviations |
+| `grep(pattern, path, ignore_case, code)` | Every line that matches a regular expression, with its function. Use it when the other tools find nothing |
+| `read(file, first, last, code)` | Source with line numbers, up to 200 lines. Each line of code says `ran`, `partly`, `missed` or `unknown` |
 | `record_finding(finding)` | Checks and saves the answer. If it returns errors, correct them and call it again |
 
-There is no tool for callers through function pointers, for active macros or for IPC routes. Search for the name, and say what you could not check in `missing_evidence`.
+`code` is `firmware` (default) or `tester`, the UfsTester source. The tester source is only available when the project has that folder.
+
+Every relation from `function` says its `proof`:
+
+| Proof | Meaning |
+|---|---|
+| `binary` | The built firmware contains this call, table entry or address |
+| `rule` | A convention of this firmware that a person confirmed, such as which table receives a message. Trust the way in, but it does not prove that this value was ever sent |
+| `possible` | It fits, but it could be another overlay, a number that looks like an address, or a pointer of the same name |
+| `source only` | The source says so, but the binary shows no such link. The code may not be built, or the call goes another way |
+
+`state` says whether the function around a place ran, and `line_state` whether the line itself did. `not built` means that the image does not contain the code, so it cannot be the way in.
+
+To find out how a function is reached, follow `callers` and `referenced_by` with `function` until you find code that ran. A recording can hold several test cases, so it does not prove which one reached a line. A caller with `how: through …` reaches the function through a pointer, a table or a message, and `stored_at` is where the pointer gets the function. `may_reach` lists what a call through a pointer can lead to. Both can be incomplete.
+
+Commands and messages, such as IPC, are linked by confirmed rules, and visible from both ends:
+
+- `selected_by` of a function names the value that starts it, and `sent` where the source sends that value. Check with `function` whether a sender ran. If no place is found, look for a variable that can hold the value before you say that nobody sends it.
+- `selects` of a `symbol`, such as a message ID, names the function it starts.
+- `calls` of a sender contains the function that receives the message, with `how: through …`.
+
+Without these fields there is no confirmed rule. That does not mean that there is no message.
+
+If no way in is shown, look for who fills the pointer or table, and say what you could not check in `missing_evidence`.
 
 Read small pieces. Start with the function that holds the gap, then follow one step at a time. Stop after 15 tool calls and answer with what you have.
 
@@ -48,8 +72,8 @@ The harness labels every other uncovered line itself, with `PRODUCT_EXCLUDED`, `
 
 1. Call `get_nearest_hit`. Find the last executed point before the gap.
 2. Read the code between that point and the gap. Find the **one condition** that controls entry.
-3. For each input to that condition, ask who sets it: the host command, the device state, a timer, an error or the product variant.
-4. Call `search_tests` for a test that should set it up.
+3. For each input to that condition, use `symbol` to see who sets it, and whether that code ran: the host command, the device state, a timer, an error or the product variant.
+4. Look in the tester source for a test that should set it up: `search` or `grep` with `code` set to `tester`.
 5. Think of at least one other explanation and look for evidence against yours.
 
 Choose one category:
@@ -80,7 +104,7 @@ The harness sends the answer to a person when any of these is true:
 
 - Confidence is not `high`.
 - The category is `UNKNOWN`, `EXPECTED_NOT_OBSERVED` or `DEAD_CODE_CANDIDATE`.
-- The category is `HOST_TEST_GAP` and `search_tests` was not available, so nobody can tell which tests exist.
+- The category is `HOST_TEST_GAP` and the tester source was not available, so nobody can tell which tests exist.
 
 ## Output
 

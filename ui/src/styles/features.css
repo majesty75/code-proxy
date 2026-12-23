@@ -501,3 +501,13 @@ select.compact {
 td input[type='number'].minutes {
   max-width: 190px;
 }
+
+.rule {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+@media (min-width: 701px) {
+  .metrics.three {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

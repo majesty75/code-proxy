@@ -12,6 +12,7 @@ from test_triage import FINDING, gaps
 
 from harness.agents import AgentFailed, NeedsLogin, Toolbox
 from harness.agents.opencode import OpenCode, Receipts
+from harness.linker import LINKS
 from harness.narrator import SUMMARY
 from harness.triage import TRIAGE
 
@@ -47,7 +48,7 @@ class Direct:
         gap = tools.call("get_gap", {})
         evidence = [{"claim": "The gap", "type": "source", "ref": f"{gap['file']}:{gap['first']}"}]
         # A number can come as text, because models do that.
-        tools.call("get_source_span", {"file": gap["file"], "first": str(gap["first"]), "last": gap["last"]})
+        tools.call("read", {"file": gap["file"], "first": str(gap["first"]), "last": gap["last"]})
         assert tools.call("record_finding", {"finding": FINDING | {"evidence": evidence}})["saved"]
 
     def summary(self, tools):
@@ -121,7 +122,7 @@ def test_a_session_without_an_answer_or_receipt_still_counts(c, use):
     assert (job["usage"]["attempts"], job["usage"]["reported"], job["usage"]["partial"]) == (2, 0, True)
 
 
-@pytest.mark.parametrize("agent", [TRIAGE, SUMMARY], ids=lambda agent: agent.name)
+@pytest.mark.parametrize("agent", [TRIAGE, SUMMARY, LINKS], ids=lambda agent: agent.name)
 def test_every_agent_is_complete(agent):
     names = [tool.name for tool in agent.tools]
     assert agent.final in names and agent.final in agent.message and len(set(names)) == len(names)

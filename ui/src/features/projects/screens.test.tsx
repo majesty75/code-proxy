@@ -6,7 +6,9 @@ import type { Settings } from '../../lib/api'
 import { calls, serve } from '../../test/dom'
 import { project, state } from '../../test/fixtures'
 import type { SaveSettings } from './Cores'
+import { CodeSearch } from './CodeSearch'
 import { Cores } from './Cores'
+import { Images } from './Files'
 import { ProjectList } from './ProjectList'
 import { Setup } from './Setup'
 
@@ -43,7 +45,7 @@ it('removes a core only after a confirmation, and keeps the original on failure'
 it('saves the recording settings of the project', async () => {
   serve({ 'PUT projects/1/settings': null })
   const user = userEvent.setup()
-  render(<Setup project={project()} canPick={false} refresh={refresh} problem="" />)
+  render(<Setup project={project()} canPick={false} refresh={refresh} problem="" links={null} />)
   await user.click(screen.getByRole('button', { name: 'Recording' }))
   await user.click(screen.getByRole('checkbox', { name: 'Keep raw trace' }))
   await user.click(screen.getByRole('button', { name: 'Save recording settings' }))
@@ -58,6 +60,7 @@ it('shows why a project could not be prepared', () => {
       canPick={false}
       refresh={refresh}
       problem=""
+      links={null}
     />,
   )
   expect(screen.getByRole('alert').textContent).toBe('no C or C++ files')
@@ -72,4 +75,100 @@ it('creates the first project', async () => {
   await user.type(screen.getByLabelText('Firmware source'), '/firmware')
   await user.click(screen.getByRole('button', { name: 'Create project' }))
   expect(calls[0]).toMatchObject({ path: 'projects', body: { name: 'Atlas', source_root: '/firmware' } })
+})
+
+const axf = {
+  id: 4,
+  kind: 'axf' as const,
+  name: 'F.axf',
+  label: 'F.axf',
+  size: 10,
+  sha256: 'ab',
+  added: 1,
+  stats: null,
+}
+
+it('shows who reaches a function, and lets the user choose between two of the same name', async () => {
+  const links = [
+    {
+      function: 'Forward',
+      how: 'call',
+      proof: 'binary',
+      state: 'ran',
+      line_state: 'missed',
+      file: 'a.cpp',
+      line: 8,
+    },
+  ]
+  serve({
+    'GET projects/1/code/function?q=Init&image=F': {
+      name: 'Init',
+      note: 'Several functions have this name',
+      choose: [{ name: 'Init', file: 'b.cpp', first: 3, last: 4 }],
+    },
+    'GET projects/1/code/function?q=Init&file=b.cpp&line=3&image=F': {
+      name: 'Init',
+      file: 'b.cpp',
+      first: 3,
+      source: 'int Init()',
+      state: 'ran',
+      built_in: { F: 'own code' },
+      callers: links,
+      referenced_by: [],
+    },
+  })
+  const user = userEvent.setup()
+  render(<CodeSearch project={project({ axfs: { F: axf } })} />)
+  await user.click(screen.getByText('Source search'))
+  await user.selectOptions(screen.getByLabelText('Search for'), 'Function')
+  await user.type(screen.getByLabelText('Search code'), 'Init')
+  await user.click(screen.getByRole('button', { name: 'Search' }))
+  await user.click(await screen.findByRole('button', { name: 'Init · b.cpp:3' }))
+  expect((await screen.findByText('Forward')).closest('tr')?.textContent).toContain('binaryran line: missed')
+})
+
+it('checks the code map against coverage and says what it could not read', async () => {
+  serve({
+    'GET projects/1/code/unexplained': {
+      indirect: 1,
+      recorded: true,
+      checked: 9,
+      unexplained: [{ function: 'Lost', file: 'a.cpp', line: 2 }],
+    },
+  })
+  const user = userEvent.setup()
+  const maps = {
+    F: { calls: 5, addresses: 2, indirect: 1, macros: 3, missing: ['Active macros: not listed'] },
+  }
+  render(<Images project={project({ axfs: { F: axf }, maps })} refresh={refresh} />)
+  await user.click(screen.getByText(/Code map/))
+  expect(screen.getByText('Not read: Active macros: not listed')).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Find functions without a caller' }))
+  expect((await screen.findByRole('status')).textContent).toContain(
+    '1 of 9 functions that ran have no known caller',
+  )
+  expect(screen.getByRole('status').textContent).toContain('Only a pointer or a rule leads to 1 of them.')
+  expect(screen.getByText(/Lost/).textContent).toContain('a.cpp:2')
+})
+
+it('shows which message starts a function, and that nobody sends it', async () => {
+  const chosen = { value: 'IPC_MAP', function: 'OnMap', rule: 'IPC', file: 'ipc.cpp', line: 5 }
+  serve({
+    'GET projects/1/code/function': { name: 'OnMap', selected_by: [{ ...chosen, sent: 'no place found' }] },
+    'GET projects/1/code/symbol': {
+      name: 'IPC_MAP',
+      definitions: [],
+      selects: [{ ...chosen, sent: ['gc.cpp:7'] }],
+    },
+  })
+  const user = userEvent.setup()
+  render(<CodeSearch project={project({ axfs: { F: axf } })} />)
+  await user.click(screen.getByText('Source search'))
+  await user.selectOptions(screen.getByLabelText('Search for'), 'Function')
+  await user.type(screen.getByLabelText('Search code'), 'OnMap')
+  await user.click(screen.getByRole('button', { name: 'Search' }))
+  expect((await screen.findByText('no place found')).closest('tr')?.textContent).toContain('IPC_MAPOnMapIPC')
+  await user.selectOptions(screen.getByLabelText('Search for'), 'Variable, macro or type')
+  await user.click(screen.getByRole('button', { name: 'Search' }))
+  expect((await screen.findByText('gc.cpp:7')).closest('tr')?.textContent).toContain('OnMap')
 })

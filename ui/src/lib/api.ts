@@ -20,7 +20,7 @@ export type Triage = {
   allowed: Chosen[]
 }
 /** The agents that use a model. */
-export type Agent = 'triage' | 'summary'
+export type Agent = 'triage' | 'summary' | 'links'
 export type AgentUsage = Partial<Record<Agent, Receipt>>
 export type Stage = 'prepare' | 'investigate' | 'review' | 'retry'
 export type Minutes = { manual: number | null; assisted: number | null }
@@ -294,6 +294,7 @@ export interface Project {
   sources?: Indexed | null
   tester_sources?: Indexed | null
   matches: Partial<Record<Image, { total: number; found: number; missing: string[]; ambiguous: string[] }>>
+  maps: Partial<Record<Image, CodeMap>>
 }
 export interface State {
   demo: boolean
@@ -304,6 +305,7 @@ export interface State {
   runs: Run[]
   active: number | null
   explain: Job | null
+  links: LinkJob | null
   /** Why the agents cannot run on this PC, or empty. */
   agent_problem: string
 }
@@ -336,6 +338,127 @@ export interface Devices {
 export interface Problem {
   field: 'axf' | 'driver' | 'tester' | 'device' | 'trace32' | 'command'
   text: string
+}
+/** Lines that match a pattern. total can be more than there are matches. */
+export interface Matches {
+  matches: { file: string; line: number; function: string; text: string }[]
+  total: number
+  files: number
+}
+/** How two pieces of code are connected, and how sure that is. */
+export interface CodeLink {
+  function?: string
+  where?: string
+  in?: string
+  how?: string
+  proof?: 'binary' | 'rule' | 'possible' | 'source only'
+  state?: string
+  line_state?: string
+  file?: string
+  line?: number
+  text?: string
+  /** What a call through a pointer can lead to. */
+  may_reach?: string[]
+}
+/** A value that selects a function, by a confirmed rule. */
+export interface Selection {
+  value: string
+  function: string
+  rule: string
+  /** Where the source sends the value, or in words why there is no place. */
+  sent: string[] | string
+  file: string
+  line: number
+}
+export interface CodeFunction {
+  name: string
+  note?: string
+  /** Several functions have this name. */
+  choose?: { name: string; file: string; first: number; last: number }[]
+  file?: string
+  first?: number
+  source?: string
+  state?: string
+  built_in?: Record<Image, string>
+  selected_by?: Selection[]
+  callers?: CodeLink[]
+  referenced_by?: CodeLink[]
+  calls?: CodeLink[]
+  calls_through_pointers?: CodeLink[]
+}
+type UseKind = 'write' | 'address' | 'call' | 'read' | 'condition' | 'list'
+export interface CodeSymbol extends Partial<Record<UseKind, CodeLink[]>> {
+  name: string
+  definitions: { kind: string; file: string; first: number; text: string }[]
+  selects?: Selection[]
+  active_values?: string | { image: Image; value: string; compiled_files: number }[]
+}
+/** What the harness read from an AXF about its calls. */
+export interface CodeMap {
+  problem?: string
+  functions?: number
+  calls?: number
+  indirect?: number
+  addresses?: number
+  macros?: number
+  missing?: string[]
+}
+/** Functions without a known way in. */
+export interface MapCheck {
+  /** false: checked are all functions of the AXF, and otherwise those that ran. */
+  recorded: boolean
+  checked: number
+  /** Only a pointer or a rule leads to these. */
+  indirect: number
+  unexplained: CodeLink[]
+}
+/** The link agent looks for rules. */
+export interface LinkJob {
+  id: number
+  project_id: number
+  state: 'running' | 'done' | 'failed' | 'stopped'
+  message: string
+  doing: string
+  usage: Receipt
+}
+export type RuleState = 'proposed' | 'confirmed' | 'rejected'
+export interface LinkExample {
+  /** Empty when the value comes from outside the firmware. */
+  function: string
+  target: string
+  via: string
+  file: string
+  line: number
+}
+/** How the firmware reaches functions without a direct call. */
+export interface LinkRule {
+  id: number
+  state: RuleState
+  reason: string
+  rule: {
+    kind: 'register' | 'wrapper' | 'dispatch'
+    title: string
+    function: string
+    argument: number
+    pointer: string
+    sender: string
+    field: string
+    table: string
+    enum: string
+    receiver: string
+  }
+  detail: {
+    links: number
+    functions: number
+    explains: string[]
+    evidence: string
+    examples: LinkExample[]
+  }
+}
+export interface LinksView {
+  /** null: the source is not indexed. */
+  figures: { pointer_calls: number; with_target: number } | null
+  rules: LinkRule[]
 }
 export interface Hit {
   file: string

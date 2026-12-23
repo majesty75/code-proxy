@@ -29,11 +29,21 @@ Add one AXF per image, then the drivers and testers. The harness copies them, st
 
 1. Index the functions of both source folders for search.
 2. Read the symbols, lines and overlays of each AXF.
-3. Compare the source files named in the AXF with the source folder. A low match means that the wrong folder was chosen.
+3. Read which functions call each other, which tables hold their addresses, and the active macros.
+4. Compare the source files named in the AXF with the source folder. A low match means that the wrong folder was chosen.
 
 Use **Rebuild index** after changing source files in place. If preparation fails, the page says why, and setup stays usable. Coverage only needs the AXF, so it works without a source index.
 
-The search on this page is the same one that the triage agent uses. It finds whole names and their parts, so `unmap region` finds `MTM_UnmapRegion`.
+**Source search** under General asks the same questions as the triage agent:
+
+| Search for | Finds |
+|---|---|
+| Words | Whole names and their parts, so `unmap region` finds `MTM_UnmapRegion` |
+| Pattern | Every line that matches a regular expression |
+| Function | Its source, callers, tables that hold it, what it calls, and what of that ran |
+| Variable, macro or type | Its definition, the value of a macro in the build, and who writes, tests or reads it |
+
+**Code map** under each AXF shows what was read from it, and what could not be read. **Find functions without a caller** lists functions without a known way in. Without a recording it checks the whole AXF, so entry points, interrupts and unused code are listed too. With a recording it checks only what ran. [Agents](../agents.md#source-retrieval) explains how to read it.
 
 ## Recording
 
@@ -48,6 +58,16 @@ The search on this page is the same one that the triage agent uses. It finds who
 
 See [Triage policy](triage.md) and [Summaries](summaries.md#summary-agent).
 
+**Indirect calls** shows how many calls through pointers the source has, and for how many the harness finds a possible target by itself. **Find rules** starts the link agent. It describes how the firmware calls functions without naming them, for example through a command table or an overlay loader.
+
+| State of a rule | Effect |
+|---|---|
+| To confirm | None. Read the sentence, the place in the source and the examples first |
+| Confirmed | Its links appear in **Source search** and in the tools of the triage agent, with the proof `rule` |
+| Rejected | None. The agent does not propose it again |
+
+A decision can be changed at any time. The agent uses the model of the triage policy and stops after an hour. It works without a recording, but recordings help it, because they show functions that ran without a known way in.
+
 ## Rules
 
 - Settings cannot change during a run or triage job of the same project. The page says what is busy.
@@ -55,4 +75,4 @@ See [Triage policy](triage.md) and [Summaries](summaries.md#summary-agent).
 - Every setting is checked again on the server when a run starts.
 - Removing a project removes its runs, coverage, findings and agent sessions from the harness. The source folders and the files in run folders stay on disk. Export the reports you need first.
 
-Code: `api/projects.py`, `projects.py`, `sources.py`, `axf.py`, `configuration.py`, `ui/src/features/projects`.
+Code: `api/projects.py`, `api/code.py`, `projects.py`, `sources.py`, `codemap.py`, `relations.py`, `codebase.py`, `linker.py`, `axf.py`, `configuration.py`, `ui/src/features/projects`.

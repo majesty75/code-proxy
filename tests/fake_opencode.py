@@ -60,24 +60,23 @@ async def main(does: str) -> None:
 async def triage(does: str, agent: dict, names: list[str], call) -> None:
     assert "record_finding" in agent["system"]
     assert names == [
-        "find_runs_hitting",
+        "function",
         "get_gap",
         "get_nearest_hit",
-        "get_source_span",
+        "grep",
+        "read",
         "record_finding",
-        "search_source",
-        "search_tests",
+        "search",
+        "symbol",
     ]
     gap = await call("get_gap")
     if does == "slow":
         time.sleep(60)
     near = await call("get_nearest_hit")
-    refused = await call("get_source_span", file="../outside.cpp", first=1, last=2)
+    refused = await call("read", file="../outside.cpp", first=1, last=2)
     assert "not a file" in refused
     line = near["before"]["line"] if near["inside_function"] else gap["first"]
-    text = (await call("get_source_span", file=gap["file"], first=line, last=line))["source"].split(None, 2)[
-        2
-    ]
+    text = (await call("read", file=gap["file"], first=line, last=line))["source"].split(None, 2)[2]
     finding = FINDING | {
         "controlling_condition": {"file": gap["file"], "line": line, "text": "invented"},
         "evidence": [FINDING["evidence"][0] | {"ref": f"{gap['file']}:{gap['first']}"}],
@@ -105,7 +104,26 @@ async def summarize(does: str, agent: dict, names: list[str], call) -> None:
         assert (await call("record_summary", summary=summary))["saved"]
 
 
-WORK = {"triage": triage, "summary": summarize}
+async def link(does: str, agent: dict, names: list[str], call) -> None:
+    assert "record_rules" in agent["system"] and {"get_work", "try_rule", "function", "grep"} < set(names)
+    work = await call("get_work")
+    if does == "slow":
+        time.sleep(60)
+    rule = {"kind": "wrapper", "title": "Task start", "function": "START_TASK", "argument": 0}
+    assert "No link" in await call("try_rule", rule=rule)
+    rule["argument"] = 1
+    assert (await call("try_rule", rule=rule))["explains"] == ["Forgotten"]
+    proposal = {"rule": rule, "reason": "The macro starts the function.", "evidence": "boot.cpp:900"}
+    answer = await call("record_rules", rules=[proposal])
+    assert (
+        not answer["saved"]
+        and ("no code at", "exists already")[bool(work["known_rules"])] in answer["errors"][0]
+    )
+    rules = [] if work["known_rules"] else [proposal | {"evidence": "boot.cpp:3"}]
+    assert (await call("record_rules", rules=rules))["saved"]
+
+
+WORK = {"triage": triage, "summary": summarize, "links": link}
 does = sys.argv[sys.argv.index("--model") + 1]
 if does == "login":
     sys.exit("Error: 401 Unauthorized")

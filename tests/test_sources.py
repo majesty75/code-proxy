@@ -1,4 +1,4 @@
-from harness import sources
+from harness import sources, syntax
 
 CODE = """#include "x.h"
 #define LIMIT 4
@@ -21,8 +21,12 @@ static void OnlyA(void) { StartGc(); }
 """
 
 
+def pieces(text):
+    return sources.chunks(text, list(syntax.outline(syntax.parse(text))))
+
+
 def test_functions_and_the_rest_cover_every_line_once():
-    found = list(sources.chunks(CODE, True))
+    found = list(pieces(CODE))
     names = [name for kind, name, *_ in found if kind == "function"]
     assert names == ["MapManager::UnmapRegion", "size", "OnlyA"]
     unmap = next(c for c in found if c[1] == "MapManager::UnmapRegion")
@@ -33,7 +37,7 @@ def test_functions_and_the_rest_cover_every_line_once():
 
 def test_names_after_unknown_macros():
     text = 'FORCE static bool A::Find(void) { }\nATTR("ov1") void $Sub$$Run(int a)\n{ }\nOVERLAY(OV_GC, void, Gc, (int a))\nvoid Next(void) { }\n'
-    assert [c[1] for c in sources.chunks(text, True) if c[0] == "function"] == [
+    assert [c[1] for c in pieces(text) if c[0] == "function"] == [
         "A::Find",
         "$Sub$$Run",
         "Next",
@@ -42,7 +46,7 @@ def test_names_after_unknown_macros():
 
 def test_broken_code_is_still_searchable():
     text = "void f() { if (x) {\n#if A\n}\n#else\n} }\nint lost_symbol;\n"
-    assert "lost_symbol" in "".join(c[4] for c in sources.chunks(text, True))
+    assert "lost_symbol" in "".join(c[4] for c in pieces(text))
 
 
 def test_words_splits_names():

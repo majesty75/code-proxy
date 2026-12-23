@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable
 from functools import partial
 
+from . import codetools
 from .agents import AgentFailed, Agents, NeedsLogin, Toolbox, ToolError
 from .coverage import Coverage
 from .hub import Hub
@@ -20,13 +21,9 @@ from .triage import TRIAGE, Triage
 log = logging.getLogger(__name__)
 TRIES = 2  # Per gap, each with a new session.
 GIVE_UP = 3  # Gaps in a row without an answer. Something else is wrong then.
-DOING = {
+DOING = codetools.DOING | {
     "get_gap": lambda a: "Reading the gap",
     "get_nearest_hit": lambda a: "Looking for the nearest line that ran",
-    "get_source_span": lambda a: f"Reading {str(a.get('file', '')).rsplit('/', 1)[-1]}",
-    "search_source": lambda a: f"Searching the source for {a.get('text', '')}",
-    "search_tests": lambda a: f"Searching the tests for {a.get('text', '')}",
-    "find_runs_hitting": lambda a: f"Looking for recordings that reach {a.get('symbol', '')}",
     "record_finding": lambda a: "Handing in the answer",
 }
 

@@ -13,6 +13,7 @@ from ..configuration import Settings
 from ..coverage import Coverage
 from ..explain import Explainer
 from ..hub import Hub
+from ..linker import Linker
 from ..narrator import Narrator
 from ..projects import Projects
 from ..runner import Runner
@@ -28,6 +29,7 @@ class Services:
     coverage: Coverage
     agents: Agents
     explainer: Explainer
+    linker: Linker
     narrator: Narrator
     runner: Runner
     demo: bool

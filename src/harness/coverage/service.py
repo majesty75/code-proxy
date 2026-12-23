@@ -141,6 +141,10 @@ class Coverage:
         with self._lock:
             return self._cached(key, project_id, axf_sha, members)
 
+    def merged(self, project_id: int, view: str, axf_sha: str) -> Merged | None:
+        """None when there is no recording."""
+        return self._view(project_id, view, axf_sha)
+
     def _cached(self, key: tuple, project_id: int, axf_sha: str, members: tuple[str, ...]) -> Merged:
         if key not in self._merged:
             shared = [(o["start"], o["end"]) for o in (self._store.axf(axf_sha) or {}).get("overlays", ())]

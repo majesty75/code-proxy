@@ -1,7 +1,15 @@
 import { useRef, useState } from 'react'
 import { Trash2, Upload } from 'lucide-react'
 import { Button, Empty, IconButton, Notice, Panel, Table } from '../../components/ui'
-import { api, upload, type Kind, type Project, type StoredFile } from '../../lib/api'
+import {
+  api,
+  upload,
+  type CodeMap,
+  type Kind,
+  type MapCheck,
+  type Project,
+  type StoredFile,
+} from '../../lib/api'
 import { useAction } from '../../lib/async'
 import { bytes } from '../../lib/run'
 
@@ -105,12 +113,76 @@ export function Images(props: Props) {
                     ))}
                   </details>
                 )}
+                {p.maps[image] && <MapFigures key={file.id} project={p} image={image} map={p.maps[image]} />}
               </div>
             )}
           </Panel>
         )
       })}
     </div>
+  )
+}
+function verdict({ recorded, checked, unexplained }: MapCheck) {
+  const all = checked.toLocaleString() + (recorded ? ' functions that ran' : ' functions')
+  if (!unexplained.length) return `All ${all} have a known caller, table entry or address.`
+  return (
+    `${unexplained.length.toLocaleString()} of ${all} have no known caller. ` +
+    (recorded
+      ? 'The map misses how they are reached.'
+      : 'Some can be entry points, interrupts or unused code. After a recording, only functions that ran are checked.')
+  )
+}
+/** What the harness knows about calls, and a check of it against what ran. */
+function MapFigures({ project, image, map }: { project: Project; image: string; map: CodeMap }) {
+  const [found, show] = useState<MapCheck>()
+  const { execute, error, pending } = useAction()
+  if (map.problem) return <Notice>{'Calls could not be read: ' + map.problem}</Notice>
+  const figures: [number | undefined, string][] = [
+    [map.calls, 'calls'],
+    [map.addresses, 'function addresses in tables and code'],
+    [map.indirect, 'calls through pointers'],
+    [map.macros, 'macros'],
+  ]
+  return (
+    <details>
+      <summary>
+        Code map　·　{figures.map(([n, what]) => (n ?? 0).toLocaleString() + ' ' + what).join('　·　')}
+      </summary>
+      <div className="stack">
+        {map.missing?.map((text) => (
+          <p key={text}>Not read: {text}</p>
+        ))}
+        <div>
+          <Button
+            disabled={pending}
+            onClick={() =>
+              execute(async () =>
+                show(
+                  await api<MapCheck>(
+                    'GET',
+                    'projects/' + project.id + '/code/unexplained?' + new URLSearchParams({ image }),
+                  ),
+                ),
+              )
+            }
+          >
+            Find functions without a caller
+          </Button>
+        </div>
+        <Notice>{error}</Notice>
+        {found && (
+          <p role="status">
+            {verdict(found)}
+            {found.indirect > 0 && ` Only a pointer or a rule leads to ${found.indirect} of them.`}
+          </p>
+        )}
+        {found?.unexplained.map((row, i) => (
+          <code key={i}>
+            {row.function} {row.file && '· ' + row.file + ':' + row.line}
+          </code>
+        ))}
+      </div>
+    </details>
   )
 }
 function Label({ file, refresh }: { file: StoredFile; refresh: () => Promise<void> }) {

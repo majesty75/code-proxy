@@ -6,7 +6,7 @@ The triage agent reads the source around a missed region and says why no test re
 
 | Setting | Default | Meaning |
 |---|---|---|
-| Model | Empty | Model name for OpenCode. Empty uses its default. Both agents use this model |
+| Model | Empty | Model name for OpenCode. Empty uses its default. All agents use this model |
 | Minutes per gap | 10 | After that, the attempt ends |
 | Run triage after a clean capture | Off | Explains gaps after a complete recording without errors |
 | Gaps per run | 10 | How many gaps one run explains at most |
@@ -51,7 +51,7 @@ Choose **Explain gaps** on the Coverage page for the first 20 gaps, or **Explain
 
 A rejected gap is not asked again unless you start triage for its function.
 
-The agent can read the gap, both source folders, the nearest lines that ran and the list of recordings. It cannot write files, run commands or see another project. An answer is saved only if every file, line, symbol and recording it names exists. It waits for review when its confidence is not high, when it says that the reason is unknown, that the code may be dead or that a test should have reached it, or when it blames a missing test and there is no tester source to check.
+The agent can read the gap, both source folders, the calls and macros of the AXF, and what ran in which recording. It cannot write files, run commands or see another project. An answer is saved only if every file, line, symbol and recording it names exists. It waits for review when its confidence is not high, when it says that the reason is unknown, that the code may be dead or that a test should have reached it, or when it blames a missing test and there is no tester source to check.
 
 ## When it fails
 

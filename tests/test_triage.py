@@ -83,7 +83,7 @@ def session(c, agent=TRIAGE, line=7):
     """Calls a tool the way the agent does."""
     services = c.app.state.services
     store, agents = services.store, services.agents
-    triage = Triage(store, services.coverage, services.projects.index_path)
+    triage = Triage(store, services.coverage, services.projects.code)
     project = store.project(c.project)
     gap = next(g["id"] for g in gaps(c) if line in g["lines"])
     axf = store.file(project["axfs"]["F"])["sha256"]
@@ -171,7 +171,7 @@ def test_the_tools_answer_for_their_gap(c):
         [r["name"] for r in gap["recordings"]],
     ) == ("src/main.cpp", 7, 8, False, ["tc_one"])
     assert gap["source"].split("\n")[0].split() == ["7", "missed", "x", "=", "cold(x);"]
-    source = call("get_source_span", file="src/main.cpp", first=6, last=9).json()["source"].split("\n")
+    source = call("read", file="src/main.cpp", first=6, last=9).json()["source"].split("\n")
     assert [line.split()[:2] for line in source] == [
         ["6", "ran"],
         ["7", "missed"],
@@ -184,30 +184,37 @@ def test_the_tools_answer_for_their_gap(c):
         10,
         c.first,
     )
-    assert call("search_source", text="cold").json()["results"][0]["name"] == "cold"
-    assert call("find_runs_hitting", symbol="hot").json()["recordings"][0]["name"] == "tc_one"
-    assert call("find_runs_hitting", symbol="cold(int)").json() == {"state": "missed", "recordings": []}
+    assert call("search", text="cold").json()["results"][0]["name"] == "cold"
+    hot, cold = (call("function", name=name).json() for name in ("hot", "cold(int)"))
+    assert (hot["state"], hot["recordings"][0]["name"]) == ("ran", "tc_one")
+    assert (cold["state"], cold["recordings"]) == ("missed", [])
+    assert call("grep", pattern=r"x\s*>").json()["matches"][0]["line"] == 6
+    assert call("symbol", name="seen").json()["definitions"][0]["kind"] == "variable"
 
-    caller = session(c, line=3)("get_nearest_hit").json()["possible_callers"]
-    assert [(u["function"], u["lines"], u["state"]) for u in caller] == [("hot", [7], "ran")]
+    caller = session(c, line=3)("get_nearest_hit").json()["callers"]
+    assert [(u["function"], u["line"], u["state"], u["line_state"]) for u in caller] == [
+        ("hot", 7, "ran", "missed")
+    ]
 
 
 @pytest.mark.parametrize(
     "tool, arguments, says",
     [
-        ("get_source_span", {"file": "../outside.cpp", "first": 1, "last": 1}, "not a file"),
-        ("get_source_span", {"file": "/etc/hosts", "first": 1, "last": 1}, "not a file"),
-        ("get_source_span", {"file": "src/main.cpp", "first": 900, "last": 901}, "only 15 lines"),
-        ("get_source_span", {"file": "src/main.cpp", "first": 9, "last": 1}, "first must"),
+        ("read", {"file": "../outside.cpp", "first": 1, "last": 1}, "not a file"),
+        ("read", {"file": "/etc/hosts", "first": 1, "last": 1}, "not a file"),
+        ("read", {"file": "src/main.cpp", "first": 900, "last": 901}, "only 15 lines"),
+        ("read", {"file": "src/main.cpp", "first": 9, "last": 1}, "first must"),
         (
-            "get_source_span",
+            "read",
             {"file": "tc.cpp", "first": 1, "last": 1, "code": "tester"},
             "no UfsTester source",
         ),
-        ("get_source_span", {"file": "src/main.cpp"}, "Wrong arguments"),
-        ("search_tests", {"text": "hot"}, "no UfsTester source"),
-        ("find_runs_hitting", {"symbol": "nothing"}, "no function nothing"),
-        ("get_source_span", {"file": "x", "first": 1, "last": 1, "code": "secret"}, "Wrong arguments"),
+        ("read", {"file": "src/main.cpp"}, "Wrong arguments"),
+        ("search", {"text": "hot", "code": "tester"}, "no UfsTester source"),
+        ("function", {"name": "nothing"}, "no function nothing"),
+        ("symbol", {"name": "nothing"}, "nothing called nothing"),
+        ("grep", {"pattern": "("}, "Not a regular expression"),
+        ("read", {"file": "x", "first": 1, "last": 1, "code": "secret"}, "Wrong arguments"),
         ("record_finding", {"finding": {"category": "UNKNOWN"}}, "finding.summary: Field required"),
         ("_file", {"file": "x", "code": "firmware"}, "Unknown"),
     ],
@@ -299,10 +306,8 @@ def test_a_finding_is_saved_once_and_reviewed(c):
 def test_with_the_tester_source_a_sure_finding_needs_no_review(c):
     c.with_tester()
     call = session(c)
-    assert call("search_tests", text="hot").json()["results"][0]["name"] == "tc_hot"
-    assert (
-        "send(7)" in call("get_source_span", file="tc.cpp", first=1, last=3, code="tester").json()["source"]
-    )
+    assert call("search", text="hot", code="tester").json()["results"][0]["name"] == "tc_hot"
+    assert "send(7)" in call("read", file="tc.cpp", first=1, last=3, code="tester").json()["source"]
     evidence = FINDING["evidence"] + [{"claim": "It sends 7", "type": "test", "ref": "tc.cpp:2"}]
     assert call("record_finding", finding=FINDING | {"evidence": evidence}).json() == {
         "saved": True,

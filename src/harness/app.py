@@ -16,14 +16,16 @@ from .agents import AgentFailed, Agents, ToolError
 from .agents.opencode import OpenCode
 from .analysis import analyze
 from .api import agents as agents_api
+from .api import code, insights, projects, runs, system
 from .api import coverage as coverage_api
-from .api import insights, projects, runs, system
 from .api.security import LocalOnly
 from .api.services import Services
+from .codebase import CodeError
 from .coverage import Coverage, CoverageError
 from .demo import make_demo
 from .explain import Explainer
 from .hub import Hub
+from .linker import Linker
 from .narrator import Narrator
 from .projects import ProjectError, Projects
 from .recorder import Recorder
@@ -32,8 +34,8 @@ from .store import Store
 from .triage import Triage
 
 WEB = Path(__file__).parent / "web"
-ROUTES = (projects, runs, coverage_api, insights, agents_api, system)
-USER_ERRORS = (ProjectError, CoverageError, ToolError, AgentFailed)
+ROUTES = (projects, code, runs, coverage_api, insights, agents_api, system)
+USER_ERRORS = (ProjectError, CoverageError, CodeError, ToolError, AgentFailed)
 
 
 def build(data: Path, pipeline=None, window=None) -> Services:
@@ -66,8 +68,9 @@ def build(data: Path, pipeline=None, window=None) -> Services:
     )
     demo = getattr(pipeline, "simulated", False)
     agents = Agents(store, data, OpenCode())  # The only place that says what runs the models.
-    triage, narrator = Triage(store, coverage, files.index_path, coverage_changed), Narrator(agents)
+    triage, narrator = Triage(store, coverage, files.code, coverage_changed), Narrator(agents)
     explainer = Explainer(hub, coverage, triage, agents)
+    linker = Linker(hub, store, coverage, files, agents)
 
     def execute(run: Run) -> str:
         message = pipeline(run)
@@ -76,7 +79,9 @@ def build(data: Path, pipeline=None, window=None) -> Services:
         return message
 
     runner = Runner(store, hub, execute, demo, narrator)
-    return Services(data, store, hub, files, coverage, agents, explainer, narrator, runner, demo, window)
+    return Services(
+        data, store, hub, files, coverage, agents, explainer, linker, narrator, runner, demo, window
+    )
 
 
 def create_app(data: Path, pipeline=None, window=None) -> FastAPI:
@@ -140,6 +145,7 @@ def main() -> None:
 
     def close() -> None:
         services.explainer.close()
+        services.linker.close()
         if services.runner.active_id:
             print("Ending the active run")
             services.runner.close()

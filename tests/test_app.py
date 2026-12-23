@@ -192,22 +192,25 @@ def test_a_project_is_prepared_for_triage(tmp_path):
     assert project["axfs"]["F"]["stats"]["functions"] == 3
     assert project["matches"]["F"]["found"] == 1
     assert project["sources"]["functions"] == 3
-    hits = c.get(f"/api/projects/{c.project}/search", params={"q": "overlay erase"}).json()
+    hits = c.get(f"/api/projects/{c.project}/code/search", params={"q": "overlay erase"}).json()
     assert (hits[0]["name"], hits[0]["file"]) == ("overlay_erase", "src/main.cpp")
 
 
 def test_the_source_is_only_indexed_when_it_changes(tmp_path):
     c = client(tmp_path / "data")
     prepared(c)
-    index = tmp_path / "data/index"
-    first = list(index.iterdir())
+
+    def indexes():
+        return [p for p in (tmp_path / "data/index").iterdir() if not p.name.startswith("axf-")]
+
+    first = indexes()
     upload(c, "axf", "FCore.axf", (FIXTURES / "sample_FCore.axf").read_bytes(), image="F")
     assert prepared(c)["matches"]["F"]["found"] == 1
     c.put(f"/api/projects/{c.project}", json={"name": "New name", "source_root": str(FIXTURES)})
-    assert (prepared(c)["name"], list(index.iterdir())) == ("New name", first)
+    assert (prepared(c)["name"], indexes()) == ("New name", first)
     c.post(f"/api/projects/{c.project}/prepare")
     assert prepared(c)["state"] == "ready"
-    second = list(index.iterdir())
+    second = indexes()
     assert len(second) == 1 and second != first
     assert prepared(client(tmp_path / "data"))["state"] == "ready"
 
@@ -216,8 +219,8 @@ def test_the_source_is_only_indexed_when_it_changes(tmp_path):
     c.put(f"/api/projects/{c.project}", json={"name": "a", "source_root": str(tmp_path / "empty")})
     assert "no C or C++ files" in prepared(c)["problem"]
     assert (
-        list(index.iterdir()) == []
-        and c.get(f"/api/projects/{c.project}/search", params={"q": "a"}).status_code == 409
+        indexes() == []
+        and c.get(f"/api/projects/{c.project}/code/search", params={"q": "a"}).status_code == 422
     )
 
 
@@ -234,12 +237,12 @@ def test_the_tester_source_is_optional_and_searched_on_its_own(tmp_path):
         )
 
     def search(query, code):
-        return c.get(f"/api/projects/{c.project}/search", params={"q": query, "code": code})
+        return c.get(f"/api/projects/{c.project}/code/search", params={"q": query, "code": code})
 
     before = prepared(c)
     firmware = set(index.iterdir())
     assert (before["tester_root"], before["tester_sources"], before["state"]) == ("", None, "ready")
-    assert search("purge", "tester").status_code == 409
+    assert search("purge", "tester").status_code == 422
     assert save(tmp_path / "nowhere").status_code == 422
 
     assert save(tests).status_code == 200

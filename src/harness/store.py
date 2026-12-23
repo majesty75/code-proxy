@@ -164,6 +164,7 @@ class Store:
         )
         self._write("DELETE FROM runs WHERE project_id=?", (project_id,))
         self._write("DELETE FROM findings WHERE project_id=?", (project_id,))
+        self._write("DELETE FROM link_rules WHERE project_id=?", (project_id,))
         self._write("DELETE FROM projects WHERE id=?", (project_id,))
 
     # Coverage. The results of a run are in the order of the blocks.
@@ -273,6 +274,26 @@ class Store:
     def review_finding(self, finding_id: int, review: str) -> None:
         """review: accepted or rejected."""
         self._write("UPDATE findings SET review=? WHERE id=?", (review, finding_id))
+
+    # Rules of the link agent. Rejected ones stay, so that they are not proposed again.
+
+    def rules(self, project_id: int) -> list[dict]:
+        rows = self._all("SELECT * FROM link_rules WHERE project_id=? ORDER BY id", (project_id,))
+        return [dict(r) | {k: json.loads(r[k]) for k in ("rule", "detail")} for r in rows]
+
+    def add_rule(self, project_id: int, rule: dict, reason: str, detail: dict) -> int:
+        return self._write(
+            "INSERT INTO link_rules (project_id, rule, reason, created, detail) VALUES (?,?,?,?,?)",
+            (project_id, json.dumps(rule), reason, time.time(), json.dumps(detail)),
+        )
+
+    def decide_rule(self, project_id: int, rule_id: int, state: str) -> bool:
+        """state: confirmed or rejected."""
+        with self._lock:
+            done = self._db.execute(
+                "UPDATE link_rules SET state=? WHERE id=? AND project_id=?", (state, rule_id, project_id)
+            )
+            return done.rowcount > 0
 
     def old_measurements(self) -> list[dict]:
         """Coverage of the first version, which kept no functions or branches."""

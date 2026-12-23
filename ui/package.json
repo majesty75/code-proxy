@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc -p tsconfig.build.json && vite build",
     "test": "vitest run src",
     "check": "npm run lint && tsc --noEmit && prettier --check src e2e",
     "lint": "oxlint src e2e",
@@ -19,6 +19,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
+    "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.15",
     "@types/react": "^19.3.4",

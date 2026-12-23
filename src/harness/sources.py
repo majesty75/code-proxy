@@ -1,28 +1,38 @@
-"""Splits firmware source into functions and makes them searchable.
+"""Splits firmware source into functions and definitions, and makes them searchable.
 
 The index is a word search with ranking, not embeddings. It finds identifiers whole and
-by their parts, so "unmap region" finds MTM_UnmapRegion.
+by their parts, so "unmap region" finds MTM_UnmapRegion. It holds the whole text, so grep and
+the search for uses need no other file. It knows nothing about what was built.
 """
 
 import os
 import re
 import sqlite3
+import time
+from collections import Counter
 from collections.abc import Callable, Iterator
+from contextlib import closing
+from fnmatch import fnmatch
 from pathlib import Path
 
-import tree_sitter_cpp
-from tree_sitter import Language, Node, Parser
+import regex
 
-CPP = Language(tree_sitter_cpp.language())
+from . import relations
+from .syntax import base_name, outline, parse, places
+
 CPP_FILES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inc", ".inl"}
 OTHER_FILES = {".s", ".asm", ".scat", ".mk"}
 MAX_FILE = 4 * 1024 * 1024  # Larger ones are generated tables.
 CHUNK_LINES = 80
 MAX_FUNCTION_LINES = 400
+FORMAT = 3  # Raise it when the tables change. An older index is then built again.
 
 SCHEMA = """
 CREATE TABLE chunk (id INTEGER PRIMARY KEY, file TEXT, kind TEXT, name TEXT, first INTEGER, last INTEGER, text TEXT);
 CREATE INDEX chunk_place ON chunk (file, first);
+CREATE TABLE definition (name TEXT, base TEXT, kind TEXT, file TEXT, first INTEGER, last INTEGER);
+CREATE INDEX definition_base ON definition (base);
+CREATE INDEX definition_place ON definition (file, first);
 CREATE VIRTUAL TABLE word USING fts5(name, body, content='', tokenize="unicode61 tokenchars '_'");
 """
 
@@ -44,34 +54,10 @@ def decode(data: bytes) -> str:
     return data.decode("latin-1")
 
 
-def _functions(source: bytes) -> Iterator[tuple[str, int, int]]:
-    """Name, first and last line of every function body."""
-    stack: list[Node] = [Parser(CPP).parse(source).root_node]
-    while stack:
-        node = stack.pop()
-        if node.type != "function_definition":
-            stack.extend(node.named_children)
-            continue
-        name = node.child_by_field_name("declarator")
-        while name and name.type != "function_declarator":
-            name = name.child_by_field_name("declarator") or next(
-                (c for c in name.named_children if c.type == "function_declarator"), None
-            )
-        name = name and name.child_by_field_name("declarator")
-        if not name:  # A macro confused the parser, and this may be a whole class. Look inside.
-            stack.extend(node.named_children)
-            continue
-        text = " ".join(name.text.decode("utf-8", "replace").split())
-        if not text.startswith("operator"):
-            text = re.sub(r"^(?:[\w$]+ )+", "", text)  # "bool Map::Find" after an unknown macro.
-        outer = node.parent if node.parent and node.parent.type == "template_declaration" else node
-        yield text, outer.start_point[0] + 1, node.end_point[0] + 1
-
-
-def chunks(text: str, is_cpp: bool) -> Iterator[tuple[str, str, int, int, str]]:
+def chunks(text: str, found: list[tuple[str, str, int, int]]) -> Iterator[tuple[str, str, int, int, str]]:
     """Kind, name, first line, last line and text. Every line that is not blank is in one chunk."""
     lines = text.removesuffix("\n").split("\n")
-    spans = sorted(_functions(text.encode()), key=lambda s: (s[1], -s[2])) if is_cpp else []
+    spans = sorted((d[1:] for d in found if d[0] == "function"), key=lambda s: (s[1], -s[2]))
     pieces, at = [], 1
     for name, first, last in spans:
         if first < at:  # Shares a line with the one before it.
@@ -108,7 +94,11 @@ def build(root: Path, target: Path, progress: Callable[[int, int], None]) -> dic
     skipped = []
     db = sqlite3.connect(target)
     try:
-        db.executescript("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;" + SCHEMA)
+        db.executescript(
+            f"PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA user_version={FORMAT};"
+            + SCHEMA
+            + relations.SCHEMA
+        )
         for n, path in enumerate(files):
             progress(n, len(files))
             name = path.relative_to(root).as_posix()
@@ -120,7 +110,16 @@ def build(root: Path, target: Path, progress: Callable[[int, int], None]) -> dic
             except OSError:
                 skipped.append(name)
                 continue
-            for kind, function, first, last, body in chunks(text, path.suffix.lower() in CPP_FILES):
+            defined = []
+            if path.suffix.lower() in CPP_FILES:
+                tree = parse(text)
+                defined = list(outline(tree))
+                relations.save(db, name, tree)
+            db.executemany(
+                "INSERT INTO definition VALUES (?,?,?,?,?,?)",
+                ((n, base_name(n), kind, name, first, last) for kind, n, first, last in defined),
+            )
+            for kind, function, first, last, body in chunks(text, defined):
                 count += 1
                 functions += kind == "function"
                 db.execute(
@@ -137,7 +136,7 @@ def build(root: Path, target: Path, progress: Callable[[int, int], None]) -> dic
     return {"files": len(files) - len(skipped), "functions": functions, "chunks": count, "skipped": skipped}
 
 
-def _rows(index: Path, sql: str, args: tuple) -> list[dict]:
+def rows(index: Path, sql: str, args: tuple = ()) -> list[dict]:
     db = sqlite3.connect(f"{index.resolve().as_uri()}?mode=ro", uri=True)
     try:
         db.row_factory = sqlite3.Row
@@ -146,39 +145,147 @@ def _rows(index: Path, sql: str, args: tuple) -> list[dict]:
         db.close()
 
 
-def users(index: Path, name: str, limit: int = 200) -> list[dict]:
-    """Functions whose text holds this name, without those called that. The text decides, so a comment also counts."""
-    rows = _rows(
+def current(index: Path) -> bool:
+    """Whether this version of the harness can use the index."""
+    try:
+        return rows(index, "PRAGMA user_version")[0]["user_version"] == FORMAT
+    except sqlite3.Error:
+        return False
+
+
+def files(index: Path) -> list[str]:
+    return [r["file"] for r in rows(index, "SELECT DISTINCT file FROM chunk ORDER BY file")]
+
+
+def definitions(index: Path, name: str) -> list[dict]:
+    """Everything with this name. A::Find finds only that one, Find also finds A::Find."""
+    found = rows(
         index,
-        "SELECT file, chunk.name, first, last, text FROM word JOIN chunk ON chunk.id = word.rowid"
-        " WHERE word MATCH ? AND kind = 'function' ORDER BY file, first LIMIT ?",
-        (f'body : "{name.lower()}"', limit),
+        "SELECT * FROM definition WHERE base = ? ORDER BY kind = 'declaration', file, first",
+        (base_name(name),),
     )
-    return [
-        r for r in rows if base_name(r["name"]) != name and re.search(rf"\b{re.escape(name)}\b", r["text"])
-    ]
+    return [r for r in found if "::" not in name or f"::{r['name']}".endswith(f"::{name.split('(')[0]}")]
 
 
-def defined(index: Path, name: str) -> bool:
-    return bool(
-        _rows(
-            index,
-            "SELECT 1 FROM chunk WHERE name = ? OR name LIKE ? ESCAPE '!' LIMIT 1",
-            (name, "%::" + re.sub(r"([!%_])", r"!\1", name)),
-        )
+def around(index: Path, file: str, line: int, *kinds: str) -> dict | None:
+    """The smallest definition of these kinds that holds a line."""
+    found = rows(
+        index,
+        f"SELECT * FROM definition WHERE file = ? AND kind IN ({','.join('?' * len(kinds))})"
+        " AND first <= ? AND last >= ? ORDER BY last - first LIMIT 1",
+        (file, *kinds, line, line),
     )
+    return found[0] if found else None
 
 
-def base_name(function: str) -> str:
-    """CEXECom::Handle(int) is Handle."""
-    return function.split("(")[0].split("::")[-1].strip()
+def _whole(index: Path, chunk: dict) -> tuple[int, str]:
+    """First line and text of the function that a chunk is part of, because long ones are split."""
+    own = around(index, chunk["file"], chunk["first"], "function") if chunk["kind"] == "function" else None
+    if not own or (own["first"], own["last"]) == (chunk["first"], chunk["last"]):
+        return chunk["first"], chunk["text"]
+    lines = [""] * (own["last"] - own["first"] + 1)
+    for part in rows(
+        index,
+        "SELECT first, text FROM chunk WHERE file = ? AND first BETWEEN ? AND ?",
+        (chunk["file"], own["first"], own["last"]),
+    ):
+        text, at = part["text"].split("\n"), part["first"] - own["first"]
+        lines[at : at + len(text)] = text
+    return own["first"], "\n".join(lines)
+
+
+def uses(index: Path, name: str, limit: int = 400) -> tuple[list[dict], bool]:
+    """Every place in code that names this, and whether there are more.
+
+    function: the one around it, or empty. inside: outside of functions, what is defined there.
+    kind: see syntax.use. Also condition for #if, and list for the initial value of a variable, such as a table."""
+    name = base_name(name)
+    hits = rows(
+        index,
+        "SELECT file, kind, chunk.name, first, last, text FROM word JOIN chunk ON chunk.id = word.rowid"
+        " WHERE word MATCH ? ORDER BY file, first LIMIT ?",
+        ('body : "' + name.lower().replace('"', "") + '"', limit + 1),
+    )
+    seen, found, defined = set(), [], {}
+    for own in definitions(index, name):
+        defined.setdefault(own["file"], set()).add(own["first"])
+    for row in hits[:limit]:
+        if name not in row["text"]:
+            continue
+        first, text = _whole(index, row)
+        if (row["file"], first) in seen:
+            continue
+        seen.add((row["file"], first))
+        lines = text.split("\n")
+        for n, kind in sorted(set(places(text, name))):
+            inside, at = "", first + n
+            if row["kind"] != "function" and kind != "condition":
+                own = around(index, row["file"], at, "variable", "field", "macro", "enumerator", "type")
+                if not own or at in defined.get(row["file"], ()):  # It is declared or defined here.
+                    continue
+                inside = f"{own['kind']} {own['name']}"
+                kind = "list" if own["kind"] == "variable" else kind
+            found.append(
+                {
+                    "file": row["file"],
+                    "line": at,
+                    "function": row["name"],
+                    "inside": inside,
+                    "kind": kind,
+                    "text": lines[n].strip(),
+                }
+            )
+    return found, len(hits) > limit
+
+
+def grep(
+    index: Path,
+    pattern: str,
+    path: str = "",
+    ignore_case: bool = False,
+    limit: int = 100,
+    seconds: float = 20,
+) -> dict:
+    """Lines that match a regular expression. path: part of a file name, or a pattern with *."""
+    try:
+        wanted = regex.compile(pattern, regex.MULTILINE | (regex.IGNORECASE if ignore_case else 0))
+    except regex.error as e:
+        raise ValueError(f"Not a regular expression: {e}") from None
+    path, end = path.replace("\\", "/").lower(), time.monotonic() + seconds
+    found, files, before = [], Counter(), None
+    with closing(sqlite3.connect(f"{index.resolve().as_uri()}?mode=ro", uri=True)) as db:
+        for file, function, first, text in db.execute(
+            "SELECT file, name, first, text FROM chunk ORDER BY file, first"
+        ):
+            if path and not (fnmatch(file.lower(), path) if "*" in path else path in file.lower()):
+                continue
+            lines = None
+            try:
+                for match in wanted.finditer(text, timeout=max(0.01, end - time.monotonic())):
+                    at = first + text.count("\n", 0, match.start())
+                    if not match[0] or (file, at) == before:
+                        continue
+                    before, lines = (file, at), lines or text.split("\n")
+                    files[file] += 1
+                    if len(found) < limit:
+                        found.append(
+                            {
+                                "file": file,
+                                "line": at,
+                                "function": function,
+                                "text": lines[at - first].strip(),
+                            }
+                        )
+            except TimeoutError:
+                raise ValueError("This expression takes too long. Use a simpler one") from None
+    return {"matches": found, "total": files.total(), "files": len(files), "most": files.most_common(10)}
 
 
 def search(index: Path, query: str, limit: int = 10) -> list[dict]:
     terms = dict.fromkeys(words(query).lower().split())
     if not terms:
         return []
-    return _rows(
+    return rows(
         index,
         "SELECT file, kind, chunk.name, first, last, text FROM word JOIN chunk ON chunk.id = word.rowid"
         " WHERE word MATCH ? ORDER BY bm25(word, 6.0, 1.0) LIMIT ?",

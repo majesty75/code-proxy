@@ -14,7 +14,9 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 
-from . import axf, sources
+from . import axf, codemap, sources
+from .codebase import Codebase
+from .coverage import Merged
 from .hub import Hub
 from .store import Store
 
@@ -66,7 +68,14 @@ class Projects:
         self._progress: dict[int, str] = {}
         for project in store.projects():
             files = map(store.file, project["axfs"].values())
-            if not project["prepared"] or any(f and store.axf(f["sha256"]) is None for f in files):
+            old = any(
+                index and not sources.current(folder / "index" / index)
+                for index in (project["prepared"].get(f"{prefix}index") for prefix in SOURCES)
+            )
+            unread = any(
+                f and (store.axf(f["sha256"]) is None or not self._map_path(f).is_file()) for f in files
+            )
+            if not project["prepared"] or old or unread:
                 self._queue(project["id"])
 
     # Files
@@ -132,6 +141,7 @@ class Projects:
         file = self._store.file(file_id)
         if file and not any(file_id in (*p["files"], *p["axfs"].values()) for p in self._store.projects()):
             self._store.remove_file(file_id)
+            self._drop_index(self._map_path(file).name)
             shutil.rmtree(self.path(file).parent, ignore_errors=True)
 
     # Projects
@@ -169,10 +179,30 @@ class Projects:
             self._drop_index(old["prepared"].get(f"{prefix}index"))
         self.changed()
 
-    def index_path(self, project_id: int, prefix: str = "") -> Path | None:
-        project = self._store.project(project_id)
-        index = project and project["prepared"].get(f"{prefix}index")
-        return self._folder / "index" / index if index else None
+    def _index_path(self, project: dict, prefix: str) -> Path | None:
+        index = project["prepared"].get(f"{prefix}index")
+        path = self._folder / "index" / index if index else None
+        return path if path and sources.current(path) else None
+
+    def _map_path(self, file: dict) -> Path:
+        """Where the map of an AXF file is kept."""
+        return self._folder / "index" / f"axf-{file['sha256'][:16]}-{codemap.FORMAT}.db"
+
+    def code(self, project: dict, image: str, merged: Merged | None) -> Codebase:
+        """What is known about the code of one image."""
+        files = {i: self._store.file(f) for i, f in project["axfs"].items()}
+        maps = {i: self._map_path(f) for i, f in files.items() if f and self._map_path(f).is_file()}
+        return Codebase(
+            {"firmware": project["source_root"], "tester": project["tester_root"]},
+            {
+                code: self._index_path(project, prefix)
+                for code, prefix in (("firmware", ""), ("tester", "tester_"))
+            },
+            maps,
+            image,
+            merged,
+            [r for r in self._store.rules(project["id"]) if r["state"] == "confirmed"],
+        )
 
     def view(self) -> list[dict]:
         files = {f["id"]: f for f in self._store.files()}
@@ -203,6 +233,7 @@ class Projects:
                     "problem": prepared.get("problem", ""),
                     "sources": prepared.get("sources"),
                     "matches": prepared.get("matches", {}),
+                    "maps": prepared.get("maps", {}),
                     "prepared_at": prepared.get("at"),
                 }
             )
@@ -271,7 +302,8 @@ class Projects:
         column, what = SOURCES[prefix]
         root, old = project[column], project["prepared"]
         old_index, old_root = old.get(f"{prefix}index"), old.get(f"{prefix}root", root)
-        if not again and old_index and old_root == root:
+        usable = old_index and sources.current(self._folder / "index" / old_index)
+        if not again and usable and old_root == root:
             return
 
         def save(index: str | None, found: dict | None) -> None:
@@ -320,6 +352,7 @@ class Projects:
             return
         self._say(project_id, "Comparing source with the AXF files")
         names, matches, problems = axf.index_sources(Path(project["source_root"])), {}, []
+        maps = {}
         for image, file_id in project["axfs"].items():
             file = self._store.file(file_id)
             if not file:  # Removed meanwhile.
@@ -340,6 +373,21 @@ class Projects:
                 "missing": match["missing"][:20],
                 "ambiguous": match["ambiguous"][:20],
             }
-        self._save(project_id, matches=matches)
+            maps[image] = self._read_map(project_id, image, file)
+        self._save(project_id, matches=matches, maps=maps)
         if problems:
             raise axf.AxfError(". ".join(problems))
+
+    def _read_map(self, project_id: int, image: str, file: dict) -> dict:
+        """Figures of the code map. Without a map the project still works, but agents know less."""
+        target = self._map_path(file)
+        try:
+            if target.is_file():
+                return codemap.info(target)
+            self._say(project_id, f"Reading calls and macros of the {image} AXF")
+            return codemap.build(self.path(file), target)
+        except (axf.AxfError, OSError) as e:
+            return {"problem": str(e)}
+        except Exception as e:
+            log.exception("The code map of %s could not be built", file["name"])
+            return {"problem": f"Unexpected error: {e}"}

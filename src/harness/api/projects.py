@@ -2,10 +2,9 @@
 
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 
-from .. import sources
 from ..configuration import Identifier, Settings, TriageSettings
 from .contracts import Inputs, Label, Project
 from .preflight import cmm_problems, require_core
@@ -64,7 +63,10 @@ def routes(services: Services) -> APIRouter:
         services.require_idle()
         if explainer.active and explainer.job["project_id"] == project_id:
             raise HTTPException(409, "Wait until the triage agent has finished, or stop it")
+        if services.linker.busy(project_id):
+            raise HTTPException(409, "Wait until the link agent has finished, or stop it")
         explainer.forget(project_id)
+        services.linker.forget(project_id)
         services.narrator.forget(project_id)
         for coverage_id in store.coverage_ids(project_id):
             coverage.remove(coverage_id)
@@ -127,21 +129,5 @@ def routes(services: Services) -> APIRouter:
     def remove_file(project_id: int, file_id: int):
         services.require_idle()
         projects.remove_file(project_id, file_id)
-
-    @router.get("/api/projects/{project_id}/search")
-    def search(
-        project_id: int,
-        q: str,
-        limit: int = Query(10, ge=1, le=50),
-        code: Literal["firmware", "tester"] = "firmware",
-    ):
-        """Also the triage agent's search_source and search_tests tools."""
-        index = projects.index_path(project_id, "tester_" if code == "tester" else "")
-        if not index:
-            raise HTTPException(
-                409,
-                f"The {'UfsTester source' if code == 'tester' else 'source'} of this project is not indexed yet",
-            )
-        return sources.search(index, q, limit)
 
     return router

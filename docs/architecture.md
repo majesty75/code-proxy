@@ -44,9 +44,9 @@ Everything is under [src/harness](../src/harness).
 | Runs | `runner.py`, `steps.py`, `demo.py` | One run at a time in a worker thread, the 14 steps, and the simulated run |
 | Hardware | `recorder.py`, `board.py`, `adb.py`, `trace32.py`, `powerview.py`, `telemetry.py` | The recording procedure, ADB, the TRACE32 Remote API, what Windows knows about a TRACE32 that does not answer, and the samples for the trace monitor |
 | Coverage | `coverage/`, `gaps.py`, `axf.py` | Reads exports, merges recordings, groups missed lines into gaps, reads AXF files |
-| Source | `projects.py`, `sources.py` | Uploads, background preparation, the search index |
+| Source | `projects.py`, `syntax.py`, `sources.py`, `codemap.py`, `relations.py`, `codebase.py` | Uploads, background preparation, the search index, the calls in an AXF, calls through pointers and rules, and the answers that join all of it with coverage |
 | Agent layer | `agents/` | Runs any agent on any backend. The only code that knows OpenCode. See [Agents](#agents) |
-| Agents | `triage.py`, `explain.py`, `narrator.py`, `analysis.py` | What the two agents are, their tools, and the checks of their answers |
+| Agents | `triage.py`, `explain.py`, `narrator.py`, `analysis.py`, `linker.py`, `codetools.py` | What the three agents are, their tools, and the checks of their answers |
 | Figures | `insights/`, `report.py` | Calculated summaries, evidence, usage, project figures, and the HTML and Excel reports |
 | Storage | `store.py`, `schema.py`, `configuration.py` | SQLite, migrations, and the validated project settings |
 | Live updates | `hub.py` | Sends messages from worker threads to every open page |
@@ -120,7 +120,7 @@ The data folder is `~/.coverage-harness`, or the one given with `--data`. Demo r
 |---|---|
 | `harness.db` | Projects, runs, events, coverage, findings and token receipts |
 | `files/` | Copies of AXF files, drivers and testers, stored by hash |
-| `index/` | One search index per source folder |
+| `index/` | One search index per source folder, and one code map per AXF. Both are built again when missing |
 | `coverage/` | Every imported export, compressed |
 | `triage/`, `summary/` | What OpenCode printed, per project and session |
 | `runs/` | The artifacts of each run, unless the project sets another folder |
@@ -135,6 +135,7 @@ The data folder can hold firmware source in agent sessions, so treat it as confi
 | `coverage_blocks` | The code of an AXF, once per AXF |
 | `coverage_runs` | The result of each recording for those blocks |
 | `findings` | Every classification of a gap, by a person or the agent |
+| `link_rules` | Rules for indirect calls: proposed, confirmed or rejected |
 | `usage_attempts` | One token receipt per agent session, with the agent and run |
 
 `schema.py` creates what is missing at every start and adds new columns with a default. A change that moves data copies the database first. Settings are stored as JSON and validated by `configuration.py`, so a new setting needs a default there and no migration.
@@ -152,16 +153,16 @@ A line only counts as missed when every core of the view has a complete recordin
 
 ## Agents
 
-Both agents run through the agent layer in `agents/`. Its backend today is OpenCode, which holds the sign-in to the model.
+All agents run through the agent layer in `agents/`. Its backend today is OpenCode, which holds the sign-in to the model.
 
-| | Triage agent | Summary agent |
-|---|---|---|
-| Task | Why one gap was missed | What one run means, in plain words |
-| Starts | From the Coverage page, or after a run if switched on | After a finished run that added coverage |
-| Sees | One gap, the project's source and tests | The calculated facts of one run. No source |
-| Tools | `triage.py` | `narrator.py` |
-| Instructions | [triage-agent](../skills/triage-agent/SKILL.md) | [summary-agent](../skills/summary-agent/SKILL.md) |
-| Without an answer | One more try, then the gap stays open | The calculated summary stays |
+| | Triage agent | Summary agent | Link agent |
+|---|---|---|---|
+| Task | Why one gap was missed | What one run means, in plain words | How the firmware reaches functions without a direct call |
+| Starts | From the Coverage page, or after a run if switched on | After a finished run that added coverage | From the project setup. Not a part of a run |
+| Sees | One gap, the project's source and tests | The calculated facts of one run. No source | The source, and what ran without a known way in |
+| Tools | `triage.py`, `codetools.py` | `narrator.py` | `linker.py`, `codetools.py` |
+| Instructions | [triage-agent](../skills/triage-agent/SKILL.md) | [summary-agent](../skills/summary-agent/SKILL.md) | [link-agent](../skills/link-agent/SKILL.md) |
+| Without an answer | One more try, then the gap stays open | The calculated summary stays | The rules stay as they are |
 
 ### The agent layer
 
@@ -174,7 +175,7 @@ Both agents run through the agent layer in `agents/`. Its backend today is OpenC
 
 An agent hands in its answer by calling its last tool, and that tool checks it. So a backend never has to read an answer from text. All backends call the tools through the `Toolbox`, so the limits and the checks of the arguments are the same for each.
 
-OpenCode works in an empty folder, with every action denied except the harness tools. The token opens one gap or one run and stops working when the session ends.
+OpenCode works in an empty folder, with every action denied except the harness tools. The token opens one session and stops working when the session ends.
 
 **To replace OpenCode**, write a class with `name`, `problem()` and `run(work)`, and use it in `build()` in `app.py`. For the API of a model, `run` is a loop:
 
@@ -183,13 +184,14 @@ OpenCode works in an empty folder, with every action denied except the harness t
 3. Report the tokens so far with `work.used()`.
 4. End when `work.tools.saved` is true. Raise `Stopped` when `work.stop` is set, and `AgentFailed` after `work.seconds` or `work.agent.steps`.
 
-It needs no MCP and no web address. `Direct` in `tests/test_agents.py` is a small example that runs both agents this way.
+It needs no MCP and no web address. `Direct` in `tests/test_agents.py` is a small example that runs agents this way.
 
 ### Answers
 
 Answers are checked before they are saved:
 
 - **Finding:** the category must be allowed. Every file, line, symbol and recording it names must exist. The quoted condition must be in the source at that line.
+- **Rule:** links must follow from it, and an AXF must contain the functions it leads to. It must be new, and its evidence must be a line of code. It is used only after a person confirms it.
 - **Summary:** every number must be in the facts. Every reference must be an evidence row of this run. Words that claim a fix or a prevented failure are refused.
 
 These checks catch invented references and figures. They do not prove that the reasoning is right, which is why people review findings.
@@ -202,11 +204,13 @@ All paths start with `/api`. Request bodies are JSON unless noted. Errors are `{
 
 | Path | Purpose |
 |---|---|
-| `GET state` | Projects, runs, steps, the active run and the triage job |
+| `GET state` | Projects, runs, steps, the active run, the triage job and the link job |
 | `GET events` | Server-sent events: `run`, `event`, `projects`, `coverage`, `explain` |
 | `GET devices`, `GET checks`, `POST pick` | ADB devices, recorded software checks, the native file dialog |
 | `projects`, `projects/{id}` | List, create, change and remove projects |
-| `projects/{id}/settings`, `/inputs`, `/files`, `/prepare`, `/search` | Settings, last run inputs, uploads (raw body), preparation, source search |
+| `projects/{id}/settings`, `/inputs`, `/files`, `/prepare` | Settings, last run inputs, uploads (raw body), preparation |
+| `projects/{id}/code/…` | `search`, `grep`, `function`, `symbol`, and `unexplained` for the check of the code map |
+| `projects/{id}/code/links`, `links/stop`, `rules/{rule}` | Rules for indirect calls, starting and stopping the link agent, confirming or rejecting a rule |
 | `projects/{id}/check`, `/runs` | Checks before a run, and starting it |
 | `runs/{id}`, `/stop`, `/open` | One run with its events, stop, open its folder |
 | `projects/{id}/coverage` | Views, and importing an export (raw body) |

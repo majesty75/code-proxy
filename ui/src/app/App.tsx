@@ -52,6 +52,7 @@ export function App() {
             refresh={refresh}
             canPick={state.can_pick}
             problem={state.agent_problem}
+            links={state.links}
             initial={filter}
           />
         )

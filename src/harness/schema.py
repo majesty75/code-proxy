@@ -100,6 +100,15 @@ CREATE TABLE IF NOT EXISTS findings (
   created REAL NOT NULL,
   detail TEXT NOT NULL DEFAULT '{}'
 );
+CREATE TABLE IF NOT EXISTS link_rules (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES projects(id),
+  rule TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'proposed',
+  created REAL NOT NULL,
+  detail TEXT NOT NULL DEFAULT '{}'
+);
 CREATE INDEX IF NOT EXISTS findings_by_axf ON findings (project_id, axf);
 """
 

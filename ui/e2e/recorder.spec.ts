@@ -41,7 +41,7 @@ test('a real run from the form to a TRACE32 that is blocked', async ({ page }) =
   await expect(state).toHaveCount(0)
 
   await click('Trace monitor')
-  await expect(page.getByText('BOARD1')).toBeVisible()
+  await expect(page.getByText('BOARD1', { exact: true })).toBeVisible()
   await expect(page.getByText('900,000').first()).toBeVisible()
   await click('Artifacts')
   await expect(page.getByText('tester.log')).toBeVisible()

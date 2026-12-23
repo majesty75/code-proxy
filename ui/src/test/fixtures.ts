@@ -49,6 +49,7 @@ export const project = (values: Partial<Project> = {}): Project => ({
   progress: '',
   problem: '',
   matches: {},
+  maps: {},
   ...values,
 })
 
@@ -115,6 +116,7 @@ export const state = (values: Partial<State> = {}): State => ({
   runs: [],
   active: null,
   explain: null,
+  links: null,
   agent_problem: '',
   ...values,
 })

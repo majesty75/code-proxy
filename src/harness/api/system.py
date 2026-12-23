@@ -35,6 +35,7 @@ def routes(services: Services) -> APIRouter:
             "runs": [without_samples(run) for run in services.store.runs()],
             "active": services.runner.active_id,
             "explain": services.explainer.job,
+            "links": services.linker.job,
             "agent_problem": services.agents.problem(),
         }
 

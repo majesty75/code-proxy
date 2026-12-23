@@ -15,8 +15,9 @@
 | Hardware | lauterbach-trace32-rcl | The TRACE32 Remote API |
 | | psutil | Whether a TRACE32 that does not answer is still at work |
 | | ADB, installed separately | The board |
-| Analysis | pyelftools | AXF symbols, lines and overlays |
-| | tree-sitter with the C++ grammar | Splitting source into functions |
+| Analysis | pyelftools, itanium-demangler | AXF symbols, lines, overlays and calls, and readable C++ names |
+| | tree-sitter with the C++ grammar | Splitting source into functions and definitions |
+| | regex | Pattern search with a time limit |
 | Agents | OpenCode, installed separately | Runs the model with your sign-in |
 | | mcp | The tool servers of the agents |
 | Reports | XlsxWriter | Excel reports |
