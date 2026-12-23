@@ -33,7 +33,11 @@ def test_functions_and_the_rest_cover_every_line_once():
 
 def test_names_after_unknown_macros():
     text = 'FORCE static bool A::Find(void) { }\nATTR("ov1") void $Sub$$Run(int a)\n{ }\nOVERLAY(OV_GC, void, Gc, (int a))\nvoid Next(void) { }\n'
-    assert [c[1] for c in sources.chunks(text, True) if c[0] == "function"] == ["A::Find", "$Sub$$Run", "Next"]
+    assert [c[1] for c in sources.chunks(text, True) if c[0] == "function"] == [
+        "A::Find",
+        "$Sub$$Run",
+        "Next",
+    ]
 
 
 def test_broken_code_is_still_searchable():
@@ -42,7 +46,15 @@ def test_broken_code_is_still_searchable():
 
 
 def test_words_splits_names():
-    assert sources.words("MTM_UnmapL2pTable").split() == ["MTM_UnmapL2pTable", "MTM", "Unmap", "L", "2", "p", "Table"]
+    assert sources.words("MTM_UnmapL2pTable").split() == [
+        "MTM_UnmapL2pTable",
+        "MTM",
+        "Unmap",
+        "L",
+        "2",
+        "p",
+        "Table",
+    ]
 
 
 def test_search_ranks_the_function_first(tmp_path):

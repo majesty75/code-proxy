@@ -2,6 +2,7 @@
 
 import logging
 import threading
+import time
 from collections.abc import Callable
 from functools import partial
 
@@ -26,8 +27,18 @@ class Busy(Exception):
 class Run:
     """What a pipeline uses to report progress."""
 
-    def __init__(self, run_id: int, inputs: dict, settings: dict, publish: Callable, save: Callable[[dict], None] = lambda result: None, project_id: int = 0):
+    def __init__(
+        self,
+        run_id: int,
+        inputs: dict,
+        settings: dict,
+        publish: Callable,
+        save: Callable[[dict], None] = lambda result: None,
+        project_id: int = 0,
+        simulated: bool = False,
+    ):
         self.id, self.inputs, self.settings, self.project_id = run_id, inputs, settings, project_id
+        self.simulated = simulated
         self.stop = threading.Event()
         self.status = "done"  # What the run is called when the pipeline returns.
         self.result: dict = {}
@@ -67,7 +78,16 @@ class Run:
 
 
 class Runner:
-    def __init__(self, store: Store, hub: Hub, pipeline: Callable[[Run], str], simulated: bool):
+    def __init__(
+        self,
+        store: Store,
+        hub: Hub,
+        pipeline: Callable[[Run], str],
+        simulated: bool,
+        conclude: Callable[[Run, str, str], None],
+    ):
+        """conclude: reports the summary, given the status and message of a run that has ended."""
+        self._conclude = conclude
         self._store, self._hub, self._pipeline, self.simulated = store, hub, pipeline, simulated
         self._lock = threading.Lock()
         self._active: Run | None = None
@@ -89,7 +109,15 @@ class Runner:
             if self._active:
                 raise Busy
             run_id = self._store.create_run(project_id, inputs, self.simulated)
-            run = self._active = Run(run_id, inputs, settings, self._publish, partial(self._result, run_id), project_id)
+            run = self._active = Run(
+                run_id,
+                inputs,
+                settings,
+                self._publish,
+                partial(self._result, run_id),
+                project_id,
+                self.simulated,
+            )
         self._hub.send({"type": "run", "run": self._store.run(run_id)})
         threading.Thread(target=self._work, args=(run,), name=f"run-{run_id}", daemon=True).start()
         return run_id
@@ -100,6 +128,13 @@ class Runner:
             return False
         active.stop.set()
         return True
+
+    def close(self, seconds: float = 60) -> None:
+        """Stops the active run and waits until it has let go of the board and TRACE32."""
+        end = time.monotonic() + seconds
+        while (active := self._active) and time.monotonic() < end:
+            active.stop.set()  # Again and again, because the first Stop during a test only ends the test.
+            time.sleep(0.05)
 
     def _work(self, run: Run) -> None:
         try:
@@ -115,6 +150,10 @@ class Runner:
             log.exception("Run %s crashed", run.id)
             status, message = "failed", f"Unexpected error: {e}"
             run.failed(message)
+        try:
+            self._conclude(run, status, message)
+        except Exception:
+            log.exception("Could not summarize run %s", run.id)
         self._store.finish_run(run.id, status, message)
         with self._lock:
             self._active = None

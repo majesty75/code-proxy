@@ -6,80 +6,7 @@ import threading
 import time
 from pathlib import Path
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS runs (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  project_id INTEGER REFERENCES projects(id),
-  created REAL NOT NULL,
-  finished REAL,
-  status TEXT NOT NULL,
-  message TEXT NOT NULL DEFAULT '',
-  simulated INTEGER NOT NULL,
-  inputs TEXT NOT NULL,
-  result TEXT NOT NULL DEFAULT '{}'
-);
-CREATE TABLE IF NOT EXISTS events (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  run_id INTEGER NOT NULL REFERENCES runs(id),
-  ts REAL NOT NULL,
-  step TEXT NOT NULL,
-  kind TEXT NOT NULL,
-  node TEXT NOT NULL,
-  text TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS events_by_run ON events (run_id, id);
-CREATE TABLE IF NOT EXISTS files (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  kind TEXT NOT NULL,
-  name TEXT NOT NULL,
-  label TEXT NOT NULL,
-  size INTEGER NOT NULL,
-  sha256 TEXT NOT NULL,
-  added REAL NOT NULL,
-  UNIQUE (kind, sha256)
-);
-CREATE TABLE IF NOT EXISTS projects (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL,
-  source_root TEXT NOT NULL,
-  tester_root TEXT NOT NULL DEFAULT '',
-  axfs TEXT NOT NULL DEFAULT '{}',
-  files TEXT NOT NULL DEFAULT '[]',
-  settings TEXT NOT NULL DEFAULT '{}',
-  inputs TEXT NOT NULL DEFAULT '{}',
-  prepared TEXT
-);
-CREATE TABLE IF NOT EXISTS axf (sha256 TEXT PRIMARY KEY, stats TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS coverage_blocks (
-  axf TEXT NOT NULL,
-  n INTEGER NOT NULL,
-  start INTEGER NOT NULL,
-  end INTEGER NOT NULL,
-  overlay TEXT NOT NULL,
-  file TEXT NOT NULL,
-  line INTEGER NOT NULL,
-  module TEXT NOT NULL,
-  function TEXT NOT NULL,
-  entry INTEGER NOT NULL,
-  bytes INTEGER NOT NULL,
-  branches INTEGER NOT NULL,
-  PRIMARY KEY (axf, n)
-) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS coverage_runs (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  project_id INTEGER REFERENCES projects(id),
-  axf TEXT NOT NULL,
-  core TEXT NOT NULL,
-  name TEXT NOT NULL,
-  added REAL NOT NULL,
-  recorded INTEGER,
-  complete INTEGER NOT NULL,
-  sha256 TEXT NOT NULL,
-  run_id INTEGER REFERENCES runs(id),
-  results BLOB NOT NULL
-);
-"""
+from . import schema
 
 
 class Store:
@@ -89,57 +16,13 @@ class Store:
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
-        self._db.executescript(SCHEMA)
-        self._upgrade(path)
+        schema.prepare(self._db, path)
         # A run cannot survive a restart: its worker thread is gone.
         self._db.execute(
             "UPDATE runs SET status='interrupted', finished=?, message='The harness was closed during this run'"
             " WHERE status='running'",
             (time.time(),),
         )
-
-    def _upgrade(self, path: Path) -> None:
-        """Older versions had one list of firmware, files and runs, and one set of settings.
-        Every firmware becomes a project. The old database is kept next to the new one."""
-        def add_column(table: str, name: str, kind: str) -> None:
-            if name not in {row["name"] for row in self._db.execute(f"PRAGMA table_info({table})")}:
-                self._db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
-
-        add_column("runs", "result", "TEXT NOT NULL DEFAULT '{}'")
-        add_column("projects", "tester_root", "TEXT NOT NULL DEFAULT ''")
-        add_column("runs", "project_id", "INTEGER REFERENCES projects(id)")
-        add_column("coverage_runs", "project_id", "INTEGER REFERENCES projects(id)")
-        if not self._all("SELECT 1 FROM sqlite_master WHERE name='firmware'"):
-            return
-        settings, picked = self.get("settings", {}), self.get("selection", {})
-        files = [f["id"] for f in self.files() if f["kind"] != "axf"]
-        hashes = {f["id"]: f["sha256"] for f in self.files()}
-        backup = path.with_name("before-projects.db")
-        if not backup.exists():
-            self._db.execute("VACUUM INTO ?", (str(backup),))
-        self._db.execute("BEGIN")
-        try:
-            owner: dict[str, int] = {}  # Project of an AXF. The oldest one, if several use it.
-            for old in self._db.execute("SELECT * FROM firmware ORDER BY id").fetchall():
-                inputs = {k: v for k, v in picked.items() if k != "firmware"} if picked.get("firmware") == old["id"] else {}
-                self._db.execute(
-                    "INSERT INTO projects (id, name, source_root, axfs, files, settings, inputs, prepared) VALUES (?,?,?,?,?,?,?,?)",
-                    (old["id"], old["name"], old["source_root"], old["axfs"], json.dumps(files), json.dumps(settings), json.dumps(inputs), old["prepared"]))
-                for file_id in json.loads(old["axfs"]).values():
-                    owner.setdefault(hashes.get(file_id, ""), old["id"])
-            # A simulated run may have had no firmware. It stays in the database without a project.
-            self._db.execute(
-                "UPDATE runs SET project_id = (SELECT id FROM projects WHERE id = json_extract(runs.inputs, '$.picked.firmware')) WHERE project_id IS NULL")
-            for sha, project_id in owner.items():
-                self._db.execute(
-                    "UPDATE coverage_runs SET project_id = coalesce((SELECT project_id FROM runs WHERE runs.id = run_id), ?) WHERE axf = ? AND project_id IS NULL",
-                    (project_id, sha))
-            self._db.execute("DROP TABLE firmware")
-            self._db.execute("DELETE FROM kv WHERE key IN ('settings', 'selection')")
-            self._db.execute("COMMIT")
-        except BaseException:
-            self._db.execute("ROLLBACK")
-            raise
 
     def _all(self, sql: str, args=()) -> list[sqlite3.Row]:
         with self._lock:
@@ -148,13 +31,6 @@ class Store:
     def _write(self, sql: str, args=()) -> int:
         with self._lock:
             return self._db.execute(sql, args).lastrowid
-
-    def get(self, key: str, default):
-        rows = self._all("SELECT value FROM kv WHERE key=?", (key,))
-        return json.loads(rows[0]["value"]) if rows else default
-
-    def set(self, key: str, value) -> None:
-        self._write("INSERT OR REPLACE INTO kv VALUES (?, ?)", (key, json.dumps(value)))
 
     def create_run(self, project_id: int, inputs: dict, simulated: bool) -> int:
         return self._write(
@@ -215,10 +91,12 @@ class Store:
         return dict(rows[0]) if rows else None
 
     def add_file(self, kind: str, name: str, size: int, sha256: str) -> dict:
-        return self.file(self._write(
-            "INSERT INTO files (kind, name, label, size, sha256, added) VALUES (?,?,?,?,?,?)",
-            (kind, name, name, size, sha256, time.time()),
-        ))
+        return self.file(
+            self._write(
+                "INSERT INTO files (kind, name, label, size, sha256, added) VALUES (?,?,?,?,?,?)",
+                (kind, name, name, size, sha256, time.time()),
+            )
+        )
 
     def rename_file(self, file_id: int, label: str) -> None:
         self._write("UPDATE files SET label=? WHERE id=?", (label, file_id))
@@ -228,7 +106,11 @@ class Store:
 
     @staticmethod
     def _project(row: sqlite3.Row) -> dict:
-        return dict(row) | {k: json.loads(row[k]) for k in ("axfs", "files", "settings", "inputs")} | {"prepared": json.loads(row["prepared"] or "{}")}
+        return (
+            dict(row)
+            | {k: json.loads(row[k]) for k in ("axfs", "files", "settings", "inputs")}
+            | {"prepared": json.loads(row["prepared"] or "{}")}
+        )
 
     def projects(self) -> list[dict]:
         return [self._project(r) for r in self._all("SELECT * FROM projects ORDER BY id DESC")]
@@ -238,28 +120,70 @@ class Store:
         return self._project(rows[0]) if rows else None
 
     def add_project(self, name: str, source_root: str, settings: dict) -> int:
-        return self._write("INSERT INTO projects (name, source_root, settings) VALUES (?,?,?)", (name, source_root, json.dumps(settings)))
+        return self._write(
+            "INSERT INTO projects (name, source_root, settings) VALUES (?,?,?)",
+            (name, source_root, json.dumps(settings)),
+        )
 
     def change_project(self, project_id: int, **values) -> None:
         """values: columns of the project."""
         texts = [v if isinstance(v, str) else json.dumps(v) for v in values.values()]
-        self._write(f"UPDATE projects SET {', '.join(f'{name}=?' for name in values)} WHERE id=?", (*texts, project_id))
+        self._write(
+            f"UPDATE projects SET {', '.join(f'{name}=?' for name in values)} WHERE id=?",
+            (*texts, project_id),
+        )
+
+    def save_attempt(
+        self, project_id: int, session: str, run_id: int | None, receipt: dict, agent: str = "triage"
+    ) -> None:
+        self._write(
+            "INSERT INTO usage_attempts (project_id, session, run_id, created, receipt, agent)"
+            " VALUES (?,?,?,?,?,?) ON CONFLICT(project_id, session) DO UPDATE SET receipt=excluded.receipt",
+            (project_id, session, run_id, time.time(), json.dumps(receipt), agent),
+        )
+
+    def attempts(self, project_id: int) -> list[dict]:
+        rows = self._all("SELECT receipt, agent FROM usage_attempts WHERE project_id=?", (project_id,))
+        return [json.loads(row["receipt"]) | {"agent": row["agent"]} for row in rows]
+
+    def agent_decisions(self, project_id: int) -> list[dict]:
+        rows = self._all(
+            "SELECT f.axf, f.gap, f.category, f.confidence, f.review, f.created, a.run_id FROM findings f"
+            " LEFT JOIN usage_attempts a ON f.project_id=a.project_id"
+            " AND json_extract(f.detail,'$.session')=a.session"
+            " WHERE f.project_id=? AND f.author='agent' ORDER BY f.id",
+            (project_id,),
+        )
+        return [dict(row) for row in rows]
 
     def remove_project(self, project_id: int) -> None:
         """With its runs. Its coverage must be gone already."""
-        self._write("DELETE FROM events WHERE run_id IN (SELECT id FROM runs WHERE project_id=?)", (project_id,))
+        self._write("DELETE FROM usage_attempts WHERE project_id=?", (project_id,))
+        self._write(
+            "DELETE FROM events WHERE run_id IN (SELECT id FROM runs WHERE project_id=?)", (project_id,)
+        )
         self._write("DELETE FROM runs WHERE project_id=?", (project_id,))
+        self._write("DELETE FROM findings WHERE project_id=?", (project_id,))
         self._write("DELETE FROM projects WHERE id=?", (project_id,))
 
     # Coverage. The results of a run are in the order of the blocks.
 
     def coverage_blocks(self, axf: str) -> list[tuple]:
-        return [tuple(r) for r in self._all(
-            "SELECT start, end, overlay, file, line, module, function, entry, bytes, branches FROM coverage_blocks WHERE axf=? ORDER BY n", (axf,))]
+        return [
+            tuple(r)
+            for r in self._all(
+                "SELECT start, end, overlay, file, line, module, function, entry, bytes, branches FROM coverage_blocks WHERE axf=? ORDER BY n",
+                (axf,),
+            )
+        ]
 
     def coverage_runs(self, project_id: int, axf: str, results: bool = False) -> list[dict]:
-        columns = "id, core, name, added, recorded, complete, sha256, run_id" + (", results" if results else "")
-        rows = self._all(f"SELECT {columns} FROM coverage_runs WHERE project_id=? AND axf=? ORDER BY id", (project_id, axf))
+        columns = "id, core, name, added, recorded, complete, sha256, run_id" + (
+            ", results" if results else ""
+        )
+        rows = self._all(
+            f"SELECT {columns} FROM coverage_runs WHERE project_id=? AND axf=? ORDER BY id", (project_id, axf)
+        )
         return [dict(r) | {"complete": bool(r["complete"])} for r in rows]
 
     def add_coverage(self, blocks: list[tuple] | None, values: dict) -> int:
@@ -269,10 +193,13 @@ class Store:
             try:
                 if blocks:
                     rows = ((values["axf"], n, *block) for n, block in enumerate(blocks))
-                    self._db.executemany(f"INSERT INTO coverage_blocks VALUES (?,?{',?' * len(blocks[0])})", rows)
+                    self._db.executemany(
+                        f"INSERT INTO coverage_blocks VALUES (?,?{',?' * len(blocks[0])})", rows
+                    )
                 names = ", ".join(values)
                 added = self._db.execute(
-                    f"INSERT INTO coverage_runs ({names}) VALUES ({', '.join('?' * len(values))})", tuple(values.values())
+                    f"INSERT INTO coverage_runs ({names}) VALUES ({', '.join('?' * len(values))})",
+                    tuple(values.values()),
                 ).lastrowid
                 self._db.execute("COMMIT")
             except BaseException:
@@ -290,13 +217,73 @@ class Store:
             return ""
         self._write("DELETE FROM coverage_runs WHERE id=?", (coverage_id,))
         self._write("DELETE FROM coverage_blocks WHERE axf NOT IN (SELECT axf FROM coverage_runs)")
-        return "" if self._all("SELECT 1 FROM coverage_runs WHERE sha256=?", (rows[0]["sha256"],)) else rows[0]["sha256"]
+        return (
+            ""
+            if self._all("SELECT 1 FROM coverage_runs WHERE sha256=?", (rows[0]["sha256"],))
+            else rows[0]["sha256"]
+        )
+
+    # Findings: why a gap did not run. Older ones are kept.
+
+    @staticmethod
+    def _finding(row: sqlite3.Row) -> dict:
+        return dict(row) | {"needs_review": bool(row["needs_review"]), "detail": json.loads(row["detail"])}
+
+    def findings(self, project_id: int, axf: str) -> list[dict]:
+        return [
+            self._finding(r)
+            for r in self._all(
+                "SELECT * FROM findings WHERE project_id=? AND axf=? ORDER BY id", (project_id, axf)
+            )
+        ]
+
+    def finding(self, finding_id: int) -> dict | None:
+        rows = self._all("SELECT * FROM findings WHERE id=?", (finding_id,))
+        return self._finding(rows[0]) if rows else None
+
+    def add_finding(
+        self,
+        project_id: int,
+        axf: str,
+        gap: str,
+        category: str,
+        summary: str,
+        author: str,
+        confidence: str = "",
+        needs_review: bool = False,
+        detail: dict | None = None,
+    ) -> int:
+        """author: agent or person."""
+        return self._write(
+            "INSERT INTO findings (project_id, axf, gap, category, summary, confidence, needs_review, author, created, detail) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                project_id,
+                axf,
+                gap,
+                category,
+                summary,
+                confidence,
+                needs_review,
+                author,
+                time.time(),
+                json.dumps(detail or {}),
+            ),
+        )
+
+    def review_finding(self, finding_id: int, review: str) -> None:
+        """review: accepted or rejected."""
+        self._write("UPDATE findings SET review=? WHERE id=?", (review, finding_id))
 
     def old_measurements(self) -> list[dict]:
         """Coverage of the first version, which kept no functions or branches."""
         if not self._all("SELECT 1 FROM sqlite_master WHERE name='measurements'"):
             return []
-        return [dict(r) for r in self._all("SELECT axf, core, name, complete, sha256, run_id FROM measurements ORDER BY id")]
+        return [
+            dict(r)
+            for r in self._all(
+                "SELECT axf, core, name, complete, sha256, run_id FROM measurements ORDER BY id"
+            )
+        ]
 
     def drop_old_measurements(self) -> None:
         self._write("DROP TABLE IF EXISTS measurements")

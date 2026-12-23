@@ -40,12 +40,19 @@ def read(output: str) -> list[dict]:
 def devices(timeout: float = 10) -> dict:
     adb = shutil.which("adb")
     if not adb:
-        return {"devices": [], "problem": "adb was not found on this PC. Install it or add its folder to PATH, then restart the harness"}
+        return {
+            "devices": [],
+            "problem": "adb was not found on this PC. Install it or add its folder to PATH, then restart the harness",
+        }
     # A file and not a pipe: the ADB server that this may start can keep a pipe open and block us.
     with tempfile.TemporaryFile() as out:
         try:
             code = subprocess.run(
-                [adb, "devices", "-l"], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, timeout=timeout,
+                [adb, "devices", "-l"],
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                timeout=timeout,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             ).returncode
         except subprocess.TimeoutExpired:

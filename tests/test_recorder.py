@@ -8,14 +8,14 @@ import sys
 import time
 from pathlib import Path
 
+import fake_adb
 import pytest
 from fastapi.testclient import TestClient
-
-import fake_adb
-from harness import adb, board, recorder, trace32
-from harness.app import create_app
 from test_app import FIXTURES, add_project, prepared, save_settings, start, upload, view, wait_for
 from test_coverage import export
+
+from harness import adb, board, powerview, recorder, trace32
+from harness.app import create_app
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the stand-in board needs sh")
 HERE = Path(__file__).parent
@@ -49,7 +49,11 @@ class Lab:
         fake_adb.make_board(self.board)
         command = [sys.executable, str(HERE / "fake_adb.py"), str(self.board)]
         monkeypatch.setattr(board, "adb_command", lambda: command)
-        monkeypatch.setattr(adb, "devices", lambda: {"devices": [{"serial": "BOARD1", "model": "", "problem": ""}], "problem": ""})
+        monkeypatch.setattr(
+            adb,
+            "devices",
+            lambda: {"devices": [{"serial": "BOARD1", "model": "", "problem": ""}], "problem": ""},
+        )
         monkeypatch.setattr(recorder, "BURST_SECONDS", 0.05)
         self.powerviews, launch = [], trace32.Trace32.launch
 
@@ -65,21 +69,38 @@ class Lab:
         prepared(self.c)
         self.inputs = {
             "driver": upload(self.c, "driver", "ufsstor_v2.ko", b"\x7fELF driver").json()["id"],
-            "tester": upload(self.c, "tester", "UfsTester", TESTER).json()["id"], "device": "BOARD1", "core": "F",
+            "tester": upload(self.c, "tester", "UfsTester", TESTER).json()["id"],
+            "device": "BOARD1",
+            "core": "F",
         }
         self.cmm, self.scenario, self.port = folder / "attach F.cmm", folder / "scenario.json", free_port()
         self.cmm.write_text('PRINT "attached to F"\nENDDO\n')
         (folder / "export.xml").write_bytes(export())
         self.settings = view(self.c)["settings"]
         self.settings["cores"]["F"] = {
-            "cmm": str(self.cmm), "port": self.port,
-            "launch": shlex.join([sys.executable, str(HERE / "fake_trace32.py"), str(self.port), str(self.scenario)]),
+            "cmm": str(self.cmm),
+            "port": self.port,
+            "launch": shlex.join(
+                [sys.executable, str(HERE / "fake_trace32.py"), str(self.port), str(self.scenario)]
+            ),
         }
 
-    def start(self, command="./UfsTester -i tc_read tc_write", settings=None, **scenario) -> int:
-        self.scenario.write_text(json.dumps(
-            {"log": str(self.log), "source": str(FIXTURES / "src/main.cpp"), "xml": str(self.folder / "export.xml")} | scenario))
+    def prepare(self, settings=None, **scenario) -> None:
+        """Saves the settings, and what TRACE32 does in the next run."""
+        self.scenario.write_text(
+            json.dumps(
+                {
+                    "log": str(self.log),
+                    "source": str(FIXTURES / "src/main.cpp"),
+                    "xml": str(self.folder / "export.xml"),
+                }
+                | scenario
+            )
+        )
         save_settings(self.c, **self.settings | (settings or {}))
+
+    def start(self, command="./UfsTester -i tc_read tc_write", settings=None, **scenario) -> int:
+        self.prepare(settings, **scenario)
         response = start(self.c, **self.inputs | {"command": command})
         assert response.status_code == 201, response.text
         return response.json()["id"]
@@ -130,8 +151,46 @@ def lab(tmp_path, monkeypatch):
 
 def test_a_whole_run_ends_in_the_coverage_store(lab):
     run = lab.record()
-    assert (run["status"], run["message"]) == ("done", "Coverage merged: 3 lines ran, 3 of them for the first time.")
-    assert lab.steps == ["board", "push", "driver", "chmod", "tl_init", "trace32", "cmm", "arm", "burst", "record", "export", "coverage"]
+    assert (run["status"], run["message"]) == (
+        "done",
+        "Coverage merged: 3 lines ran, 3 of them for the first time.",
+    )
+    assert lab.steps == [
+        "board",
+        "push",
+        "driver",
+        "chmod",
+        "tl_init",
+        "trace32",
+        "cmm",
+        "arm",
+        "burst",
+        "record",
+        "export",
+        "coverage",
+        "review",
+    ]
+    result = run["result"]
+    assert result["coverage"] | {"id": 0} == {
+        "id": 0,
+        "hits": 3,
+        "new": 3,
+        "before": 0,
+        "after": 3,
+        "total": 6,
+    }
+    # The first recording proves the first misses, so it cannot have closed a gap.
+    assert (result["closures"]["closed"], result["gaps"]["total"]) == (0, 1)
+    assert result["samples"][-1] | {"t": 0} == {
+        "t": 0,
+        "records": result["records"],
+        "passed": 2,
+        "failed": 0,
+    }
+    assert result["board_seconds"] > 0
+    assert "not found" in result["narrative_note"] and "narrative" not in result
+    listed = lab.c.get("/api/state").json()["runs"][0]["result"]
+    assert "samples" not in listed and listed["records"] == result["records"]
     summary = lab.summary()
     assert (summary["hit"], summary["missed"], summary["cores"]) == (2, 1, {"F": "complete"})
     assert summary["runs"][0]["name"] == "./UfsTester -i tc_read tc_write"
@@ -140,31 +199,69 @@ def test_a_whole_run_ends_in_the_coverage_store(lab):
     assert (lab.board / "data/UfsTester").read_bytes() == TESTER
     assert (lab.board / "ran").read_text().splitlines() == ["-i tl_init", "-i tc_read tc_write"]
 
-    wanted = ["ChDir.DO", "Trace.Init", "Trace.Arm", "Trace.OFF", "Trace.Find FLOWERROR", "Trace.Find FIFOFULL", "Trace.Init", "Trace.Arm", "Trace.OFF",
-              "Break", "COVerage.RESet", "COVerage.METHOD", "COVerage.Option.SourceMetric", "COVerage.ADD", "COVerage.SAVE", "Trace.Find FLOWERROR",
-              "Trace.Find FIFOFULL", "Trace.AutoArm OFF", "Go", "COVerage.EXPORT.ListLine", "Trace.STREAMSAVE"]
+    wanted = [
+        "ChDir.DO",
+        "Trace.Init",
+        "Trace.Arm",
+        "Trace.OFF",
+        "Trace.Find FLOWERROR",
+        "Trace.Find FIFOFULL",
+        "Trace.Init",
+        "Trace.Arm",
+        "Trace.OFF",
+        "Break",
+        "COVerage.RESet",
+        "COVerage.METHOD",
+        "COVerage.Option.SourceMetric",
+        "COVerage.ADD",
+        "COVerage.SAVE",
+        "Trace.Find FLOWERROR",
+        "Trace.Find FIFOFULL",
+        "Trace.AutoArm OFF",
+        "Trace.AutoInit OFF",
+        "Go",
+        "COVerage.EXPORT.ListLine",
+        "Trace.STREAMSAVE",
+    ]
     done = [c for c in lab.commands if not c.startswith(("ERROR.", "AREA."))]
     assert [c for c, w in zip(done, wanted, strict=True) if not c.startswith(w)] == []
 
     result = run["result"]
     # Half of the sampled records carry no address in the stand-in.
-    assert result["burst"] == {"records": 48210, "flow_errors": 0, "fifo_overflows": 0, "source_checked": 20, "source_seen": 20}
+    assert result["burst"] == {
+        "records": 48210,
+        "flow_errors": 0,
+        "fifo_overflows": 0,
+        "source_checked": 20,
+        "source_seen": 20,
+    }
     assert result["test"] == {"passed": 2, "failed": 0, "exit_code": 0, "ended": "finished"}
     assert (result["verdict"], result["deadline"], result["coverage"]["new"]) == ("accept", None, 3)
     folder = Path(result["folder"])
     assert folder == lab.folder.resolve() / "app/runs/Product- A-B/run-0001"
-    assert {f["name"] for f in result["files"]} == {f.name for f in folder.iterdir()} == {
-        "tl_init.log", "cmm.log", "tester.log", "coverage.acd", "results.xml", "trace.sad", "result.json"}
+    assert (
+        {f["name"] for f in result["files"]}
+        == {f.name for f in folder.iterdir()}
+        == {"tl_init.log", "cmm.log", "tester.log", "coverage.acd", "results.xml", "trace.sad", "result.json"}
+    )
     assert (folder / "tester.log").read_text() == "tc_read PASSED\ntc_write PASSED\n"
     assert (folder / "cmm.log").read_text() == "attached to F\n"
     record = json.loads((folder / "result.json").read_text())
-    assert record["steps"]["coverage"] == "done" and set(record["inputs"]["hashes"]) == {"driver", "tester", "axf"}
+    assert record["steps"]["coverage"] == "done" and set(record["inputs"]["hashes"]) == {
+        "driver",
+        "tester",
+        "axf",
+    }
 
 
 def test_the_next_run_starts_clean(lab):
     (lab.board / "loaded").touch()
     lab.record()
-    run = lab.record("cd . && ./UfsTester -i many", settings={"export_format": "json", "keep_trace": False}, start_delay=0.5)
+    run = lab.record(
+        "cd . && ./UfsTester -i many",
+        settings={"export_format": "json", "keep_trace": False},
+        start_delay=0.5,
+    )
     assert run["status"] == "done", run["message"]
     assert "0 of them for the first time" in run["message"]
     assert lab.powerviews[0].poll() is not None and lab.powerviews[1].poll() is None
@@ -178,12 +275,15 @@ def test_the_next_run_starts_clean(lab):
     assert len((Path(run["result"]["folder"]) / "tester.log").read_text().splitlines()) == 500
 
 
-@pytest.mark.parametrize("broken, step, message", [
-    ("no_root", "board", "root is broken"),
-    ("no_push", "push", "push is broken"),
-    ("bad_driver", "driver", "lsmod does not list ufsstor"),
-    ("no_init", "tl_init", "did not print PASSED"),
-])
+@pytest.mark.parametrize(
+    "broken, step, message",
+    [
+        ("no_root", "board", "root is broken"),
+        ("no_push", "push", "push is broken"),
+        ("bad_driver", "driver", "lsmod does not list ufsstor"),
+        ("no_init", "tl_init", "did not print PASSED"),
+    ],
+)
 def test_a_board_problem_ends_the_run_before_trace32_starts(lab, broken, step, message):
     (lab.board / broken).touch()
     run = lab.record()
@@ -192,15 +292,18 @@ def test_a_board_problem_ends_the_run_before_trace32_starts(lab, broken, step, m
     assert lab.powerviews == []
 
 
-@pytest.mark.parametrize("scenario, step, message", [
-    ({"target": "system down"}, "cmm", "not attached to F"),
-    ({"refuse": {"Trace.Arm": "no trace port"}}, "arm", "no trace port"),
-    ({"records": [12, 0]}, "burst", "12 records, at least 100"),
-    ({"flow_errors": [3, 0]}, "burst", "3 flow errors"),
-    ({"fifo_overflows": [1, 0]}, "burst", "1 FIFO overflows"),
-    ({"source": ""}, "burst", "knows no source"),
-    ({"source": r"D:\gone\main.cpp"}, "burst", "does not exist on this PC"),
-])
+@pytest.mark.parametrize(
+    "scenario, step, message",
+    [
+        ({"target": "system down"}, "cmm", "not attached to F"),
+        ({"refuse": {"Trace.Arm": "no trace port"}}, "arm", "no trace port"),
+        ({"records": [12, 0]}, "burst", "12 records, at least 100"),
+        ({"flow_errors": [3, 0]}, "burst", "3 flow errors"),
+        ({"fifo_overflows": [1, 0]}, "burst", "1 FIFO overflows"),
+        ({"source": ""}, "burst", "knows no source"),
+        ({"source": r"D:\gone\main.cpp"}, "burst", "does not exist on this PC"),
+    ],
+)
 def test_a_trace_problem_ends_the_run_before_the_test(lab, scenario, step, message):
     run = lab.record(**scenario)
     assert run["status"] == "failed" and message in run["message"], run["message"]
@@ -212,14 +315,85 @@ def test_a_script_error_names_the_line(lab):
     lab.cmm.write_text('PRINT "so far"\nSYStem.Upp\n')
     run = lab.record()
     assert run["status"] == "failed"
-    assert run["message"] == f"The script stopped at an error: syntax error. Command: SYStem.Upp. At: {lab.cmm}, line 2"
+    assert (
+        run["message"]
+        == f"The script stopped at an error: syntax error. Command: SYStem.Upp. At: {lab.cmm}, line 2"
+    )
     assert "cmm.log" in {f["name"] for f in run["result"]["files"]}
 
 
 def test_a_script_that_waits_for_the_user_can_go_on(lab):
     lab.cmm.write_text("STOP 1.5\n")
     assert lab.record()["status"] == "done"
-    assert lab.texts.count("The script waits. Look for a dialog in PowerView") == 1
+    waits = f"The script waits at {lab.cmm}, line 1: STOP 1.5. Look for a dialog in PowerView"
+    assert lab.texts.count(waits) == 1
+
+
+@pytest.fixture
+def impatient(monkeypatch):
+    """The limits for a PowerView that does not answer, shortened. The returned list is what Windows shows."""
+    boxes = []
+    for name, seconds in {"PATIENCE": 0.3, "LOOK_EVERY": 0.1, "DIALOG_LIMIT": 1.5, "IDLE_LIMIT": 1.5}.items():
+        monkeypatch.setattr(powerview, name, seconds)
+    monkeypatch.setattr(powerview, "message_boxes", lambda pids: list(boxes) if pids else [])
+    return boxes
+
+
+def seen(lab, run_id, state) -> dict:
+    """What the page shows once PowerView is in this state."""
+    end = time.monotonic() + 15
+    while time.monotonic() < end:
+        now = lab.c.get(f"/api/runs/{run_id}").json()["run"]["result"].get("powerview") or {}
+        if now.get("state") == state:
+            return now
+        time.sleep(0.02)
+    raise AssertionError(f"PowerView was never {state}")
+
+
+def test_a_powerview_that_hangs_in_the_script_ends_the_run(lab, impatient):
+    lab.cmm.write_text('PRINT "loading the AXF"\nSTOP 60\n')
+    run_id = lab.start(hang=["PRACTICE.CALLER.FILE"])
+    shown = seen(lab, run_id, "stuck")
+    assert shown["output"] == "loading the AXF" and time.time() - shown["since"] < 10
+    run = lab.wait(run_id)
+    assert run["status"] == "failed" and "PowerView hangs" in run["message"], run["message"]
+    assert "Last output of the script: loading the AXF" in run["message"]
+    assert any("does not answer and does no work" in t for t in lab.texts)
+    assert run["result"]["powerview"] is None
+    assert "powerview" not in json.loads((Path(run["result"]["folder"]) / "result.json").read_text())
+
+
+@pytest.mark.parametrize("command", ["Trace.RECORDS", "COVerage.ADD"])
+def test_a_message_box_ends_even_a_command_without_a_time_limit(lab, impatient, command):
+    impatient.append("TRACE32: debug port fail")
+    run = lab.record(hang=[command])
+    assert run["status"] == "failed", run["message"]
+    assert "waits for an answer: “TRACE32: debug port fail”" in run["message"] and command in run["message"]
+    assert lab.texts.count("PowerView is blocked by a message: TRACE32: debug port fail") == 1
+
+
+def test_the_run_goes_on_when_the_message_is_closed(lab, impatient):
+    impatient.append("Overwrite?")
+    run_id = lab.start(hang=["COVerage.ADD"], hang_seconds=1)
+    assert seen(lab, run_id, "dialog")["text"] == "Overwrite?"
+    assert lab.wait(run_id)["status"] == "done"
+    assert "PowerView goes on" in lab.texts
+
+
+def test_a_dialog_of_the_script_is_shown_although_powerview_answers(lab, impatient):
+    lab.cmm.write_text("STOP 1.5\n")
+    impatient.append("Power on the board")
+    run_id = lab.start(dialog_open=True)
+    shown = seen(lab, run_id, "waiting")
+    assert shown["text"] == f"Power on the board · {lab.cmm}, line 1: STOP 1.5"
+    assert lab.wait(run_id)["status"] == "done"
+
+
+def test_a_message_that_blocks_the_start_is_named(lab, impatient, monkeypatch):
+    monkeypatch.setattr(trace32, "START_LIMIT", 1)
+    impatient.append("FATAL ERROR: no license")
+    lab.settings["cores"]["F"]["launch"] = shlex.join([sys.executable, "-c", "import time; time.sleep(9)"])
+    assert "PowerView shows: FATAL ERROR: no license" in lab.record()["message"]
 
 
 def test_trace32_that_does_not_start(lab, monkeypatch):
@@ -235,12 +409,19 @@ def test_trace32_that_does_not_start(lab, monkeypatch):
         assert "used by another program" in lab.record()["message"]
 
 
-@pytest.mark.parametrize("command, scenario, reason", [
-    ("a", {"fifo_overflows": [0, 7]}, "7 FIFO overflows"),
-    ("a", {"mode": 0, "records": [500, 1 << 20]}, "the trace buffer was full"),
-    ("second", {"ends_after": 0.5}, "the recording ended before the test"),
-    ("second second second", {"ends_after": 0.5}, "the recording ended before the test"),
-])
+@pytest.mark.parametrize(
+    "command, scenario, reason",
+    [
+        ("a", {"fifo_overflows": [0, 7]}, "7 FIFO overflows"),
+        ("a", {"target_after": "stopped"}, "the core did not run to the end of the test"),
+        ("a", {"target_after": "running (reset)"}, "the core did not run to the end of the test"),
+        ("a; sh -c 'kill -SEGV $$'", {}, "the test crashed or was killed"),
+        ("a; ./gone", {}, "a command of the test could not be started"),
+        ("a", {"mode": 0, "records": [500, 1 << 20]}, "the trace buffer was full"),
+        ("second", {"ends_after": 0.5}, "the recording ended before the test"),
+        ("second second second", {"ends_after": 0.5}, "the recording ended before the test"),
+    ],
+)
 def test_an_incomplete_recording_only_counts_hits(lab, command, scenario, reason):
     run = lab.record(f"./UfsTester -i {command}", **scenario)
     assert run["message"].count(reason) == 1
@@ -251,8 +432,18 @@ def test_an_incomplete_recording_only_counts_hits(lab, command, scenario, reason
 
 def test_a_failed_test_still_counts(lab):
     run = lab.record("./UfsTester -i bad")
-    assert (run["status"], run["result"]["test"]["exit_code"], run["result"]["test"]["failed"]) == ("done", 3, 1)
+    assert (run["status"], run["result"]["test"]["exit_code"], run["result"]["test"]["failed"]) == (
+        "done",
+        3,
+        1,
+    )
     assert run["result"]["verdict"] == "accept"
+
+
+def test_a_test_that_did_not_start_is_not_merged(lab):
+    run = lab.record("./gone/run ./UfsTester -i a")
+    assert run["status"] == "failed" and "The test did not start (exit code 127)" in run["message"]
+    assert lab.summary() is None and lab.commands[-1] == "Trace.OFF"
 
 
 def test_flow_errors_keep_the_export_out_of_the_store(lab):
@@ -261,11 +452,14 @@ def test_flow_errors_keep_the_export_out_of_the_store(lab):
     assert lab.summary() is None and (Path(run["result"]["folder"]) / "results.xml").exists()
 
 
-@pytest.mark.parametrize("scenario, message", [
-    ({"refuse": {"COVerage.ADD": "no code in memory"}}, "no code in memory"),
-    ({"fail_silently": {"COVerage.EXPORT.ListLine": "disk full"}}, "disk full"),
-    ({"xml": "broken"}, "results.xml is not complete"),
-])
+@pytest.mark.parametrize(
+    "scenario, message",
+    [
+        ({"refuse": {"COVerage.ADD": "no code in memory"}}, "no code in memory"),
+        ({"fail_silently": {"COVerage.EXPORT.ListLine": "disk full"}}, "disk full"),
+        ({"xml": "broken"}, "results.xml is not complete"),
+    ],
+)
 def test_a_failed_export_lets_the_core_run_again(lab, scenario, message):
     if "xml" in scenario:
         scenario = {"xml": str(lab.folder / "broken.xml")}
@@ -287,7 +481,9 @@ def test_stop_ends_the_test_and_keeps_the_recording(lab):
     assert lab.c.get(f"/api/runs/{run_id}").json()["run"]["result"]["deadline"] > time.time()
     lab.stop(run_id)
     run = lab.wait(run_id)
-    assert run["status"] == "stopped" and "Stopped by the user. The recorded part was merged" in run["message"], run["message"]
+    assert (
+        run["status"] == "stopped" and "Stopped by the user. The recorded part was merged" in run["message"]
+    ), run["message"]
     assert not lab.testers()
     assert (lab.board / "ran").read_text().splitlines() == ["-i tl_init", "-i slow"]
     assert (run["result"]["verdict"], run["result"]["test"]["ended"]) == ("hits_only", "stopped")
@@ -328,6 +524,17 @@ def test_stop_before_the_test(lab):
     assert lab.wait(run_id)["status"] == "stopped"
 
 
+@pytest.mark.parametrize(
+    "scenario, shown", [({}, "slow starts"), ({"hang": ["COVerage.ADD"]}, "COVerage.ADD decodes")]
+)
+def test_closing_the_harness_lets_the_board_go(lab, scenario, shown):
+    run_id = lab.start("./UfsTester -i slow" if not scenario else "./UfsTester -i a", **scenario)
+    lab.until(run_id, shown)
+    lab.c.app.state.services.runner.close(15)
+    assert lab.wait(run_id)["status"] == "stopped"
+    assert not lab.testers()
+
+
 def test_trace32_that_closes_during_the_test(lab):
     run_id = lab.start("./UfsTester -i slow")
     lab.until(run_id, "slow starts")
@@ -339,8 +546,19 @@ def test_trace32_that_closes_during_the_test(lab):
 
 def test_the_command_must_start_the_chosen_tester(lab):
     def problems(command):
-        return [p["text"] for p in lab.c.post(f"/api/projects/{lab.c.project}/check", json=lab.inputs | {"command": command}).json()
-                if p["field"] == "command"]
+        return [
+            p["text"]
+            for p in lab.c.post(
+                f"/api/projects/{lab.c.project}/check", json=lab.inputs | {"command": command}
+            ).json()
+            if p["field"] == "command"
+        ]
 
-    assert problems("./UfsTester -i a") == problems("cd /data && ./UfsTester -i a") == problems("") == []
-    assert problems("./UfsTester_old -i a") == problems("./old-UfsTester -i a") == ["The command does not start UfsTester, the tester you chose"]
+    assert problems("./UfsTester -i a") == problems("cd /data && /data/UfsTester -i a") == problems("") == []
+    assert (
+        problems("./UfsTester_old -i a")
+        == problems("./old-UfsTester -i a")
+        == problems("UfsTester -i a")
+        == problems("/data/local/tmp/UfsTester -i a")
+        == ["The command does not start UfsTester, the tester you chose. Write ./UfsTester"]
+    )

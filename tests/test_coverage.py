@@ -1,10 +1,21 @@
 import re
 
 import pytest
+from test_app import add_project, client, prepared
 
-from harness.coverage import FULL, NEVER, PARTIAL, CoverageError, Result, find_source, join, pack, read_export, unpack
+from harness.coverage import (
+    FULL,
+    NEVER,
+    PARTIAL,
+    CoverageError,
+    Result,
+    find_source,
+    join,
+    pack,
+    read_export,
+    unpack,
+)
 from harness.store import Store
-from test_app import FIXTURES, add_project, client, prepared
 
 SOURCE = r"D:\build\RELEASE\src\main.cpp"
 # Function, start, end, tree, state, bytes_ok, and branches: ok, taken, not taken, never.
@@ -19,31 +30,57 @@ ROWS = [
 ]
 
 
-def export(rows=ROWS, program="sample_FCore", metric="object", srcpath=SOURCE, shift=0, extra="", module="main"):
+def export(
+    rows=ROWS, program="sample_FCore", metric="object", srcpath=SOURCE, shift=0, extra="", module="main"
+):
     """An export with the structure that PowerView R.2023.09 writes."""
+
     def entry(tag, start, end, tree, state, numbers="", inner="", src=""):
-        return (f"<{tag}><addrFrom>{start}</addrFrom><addrTo>{end}</addrTo><tree>{tree}</tree>{src}<cov>{state}</cov>"
-                f'<exec metric="object">0.000%</exec><branches>-</branches>{numbers}{inner}</{tag}>')
+        return (
+            f"<{tag}><addrFrom>{start}</addrFrom><addrTo>{end}</addrTo><tree>{tree}</tree>{src}<cov>{state}</cov>"
+            f'<exec metric="object">0.000%</exec><branches>-</branches>{numbers}{inner}</{tag}>'
+        )
 
     def numbers(start, end, done, branches):
         names = ("ok", "taken", "nottaken", "never")
-        return "".join(f"<{k}>{v}</{k}>" for k, v in zip(names, branches)) + f"<bytes>{end - start + 1}</bytes><bytesok>{done}</bytesok>"
+        return (
+            "".join(f"<{k}>{v}</{k}>" for k, v in zip(names, branches, strict=True))
+            + f"<bytes>{end - start + 1}</bytes><bytesok>{done}</bytesok>"
+        )
 
     functions = ""
     for name in dict.fromkeys(r[0] for r in rows):
         own = [r for r in rows if r[0] == name]
-        lines = "".join(entry("line", f"P:0:{a + shift:X}", f"P:0:{b + shift:X}", f"main.cpp {tree}", state,
-                              numbers(a, b, done, branches), src=f"<srcpath>{srcpath}</srcpath>")
-                        for _, a, b, tree, state, done, branches in own)
-        functions += entry("function", f"P:0:{own[0][1] + shift:X}", f"P:0:{own[-1][2] + shift:X}", rf"\\{program}\{module}\{name}", "partial", inner=lines)
+        lines = "".join(
+            entry(
+                "line",
+                f"P:0:{a + shift:X}",
+                f"P:0:{b + shift:X}",
+                f"main.cpp {tree}",
+                state,
+                numbers(a, b, done, branches),
+                src=f"<srcpath>{srcpath}</srcpath>",
+            )
+            for _, a, b, tree, state, done, branches in own
+        )
+        functions += entry(
+            "function",
+            f"P:0:{own[0][1] + shift:X}",
+            f"P:0:{own[-1][2] + shift:X}",
+            rf"\\{program}\{module}\{name}",
+            "partial",
+            inner=lines,
+        )
     body = f"<module><addrFrom>multiple</addrFrom><tree>\\\\{program}\\{module}</tree><cov>partial</cov>{functions}</module>"
-    return ('<?xml version="1.0" encoding="utf-8" standalone="no" ?>\r\n<?xml-stylesheet type="text/xsl" href="t32transform.xsl"?>\r\n'
-            f'<TRACE32 file="C:\\x\\results.xml"><coverage><COVerage.EXPORT.ListLine ts="1797966799" t32ver="R.2023.09" metric="{metric}">'
-            f"{body}{extra}</COVerage.EXPORT.ListLine></coverage></TRACE32>").encode()
+    return (
+        '<?xml version="1.0" encoding="utf-8" standalone="no" ?>\r\n<?xml-stylesheet type="text/xsl" href="t32transform.xsl"?>\r\n'
+        f'<TRACE32 file="C:\\x\\results.xml"><coverage><COVerage.EXPORT.ListLine ts="1797966799" t32ver="R.2023.09" metric="{metric}">'
+        f"{body}{extra}</COVerage.EXPORT.ListLine></coverage></TRACE32>"
+    ).encode()
 
 
 def with_states(*states):
-    return [(*row[:4], state, *row[5:]) for row, state in zip(ROWS, states)]
+    return [(*row[:4], state, *row[5:]) for row, state in zip(ROWS, states, strict=False)]
 
 
 @pytest.fixture
@@ -55,7 +92,9 @@ def c(tmp_path):
 
 
 def add(c, data, core="F", **params):
-    return c.post(f"/api/projects/{c.project}/coverage", params={"core": core, "name": "x"} | params, content=data)
+    return c.post(
+        f"/api/projects/{c.project}/coverage", params={"core": core, "name": "x"} | params, content=data
+    )
 
 
 def summary(c, view="F"):
@@ -87,30 +126,55 @@ def test_every_line_gets_one_state(c):
 def test_modules_open_into_functions_and_lines(c):
     add(c, export(), complete=True)
     (module,) = get(c, "F")
-    assert (module["name"], module["functions"], module["hit"], module["ways_seen"], module["ways"]) == ("main", 3, 2, 1, 6)
+    assert (module["name"], module["functions"], module["hit"], module["ways_seen"], module["ways"]) == (
+        "main",
+        3,
+        2,
+        1,
+        6,
+    )
     functions = get(c, "F/functions", module="main")
     assert [f["name"] for f in functions] == ["Reset_Handler()", "overlay_erase(int)", "overlay_read(int)"]
     for state in ("hit", "partial", "missed", "unknown", "ways", "ways_seen"):
         assert sum(f[state] for f in functions) == module[state] == summary(c)[state]
     part, by_line = lines(c)
     assert {n: (row["state"], row["gap"]) for n, row in by_line.items()} == {
-        16: ("hit", ""), 17: ("partial", "Ran partly: 6 of 16 bytes"), 18: ("missed", "Never ran"),
-        19: ("hit", "Branch was always taken")}
-    assert part["lines"][0]["text"].startswith('extern "C" void Reset_Handler') and part["own"] and not part["changed"]
+        16: ("hit", ""),
+        17: ("partial", "Ran partly: 6 of 16 bytes"),
+        18: ("missed", "Never ran"),
+        19: ("hit", "Branch was always taken"),
+    }
+    assert (
+        part["lines"][0]["text"].startswith('extern "C" void Reset_Handler')
+        and part["own"]
+        and not part["changed"]
+    )
     assert "overlay" in lines(c, "overlay_read(int)", 0x23000)[1][4]["gap"]
     assert [f["name"] for f in get(c, "F/functions", module="main", q="ERASE")] == ["overlay_erase(int)"]
     assert (len(get(c, "F", q="erase")), len(get(c, "F", q="mai")), get(c, "F", q="nothing")) == (1, 1, [])
-    assert c.get(f"/api/projects/{c.project}/coverage/F/lines", params={"module": "main", "function": "x", "entry": 1}).status_code == 404
+    assert (
+        c.get(
+            f"/api/projects/{c.project}/coverage/F/lines",
+            params={"module": "main", "function": "x", "entry": 1},
+        ).status_code
+        == 404
+    )
 
 
 def test_a_miss_needs_a_complete_recording(c):
     add(c, export())
-    assert (total(c), summary(c)["why"]["recording"], summary(c)["cores"]) == ((2, 1, 0, 3), 1, {"F": "partial"})
+    assert (total(c), summary(c)["why"]["recording"], summary(c)["cores"]) == (
+        (2, 1, 0, 3),
+        1,
+        {"F": "partial"},
+    )
     assert "no complete recording" in lines(c)[1][18]["gap"]
 
 
 def test_runs_are_merged(c):
-    first = add(c, export(with_states("ok", "never", "never", "never", "never", "never")), complete=True).json()["id"]
+    first = add(
+        c, export(with_states("ok", "never", "never", "never", "never", "never")), complete=True
+    ).json()["id"]
     second = add(c, export(with_states("ok", "partial", "ok", "never", "never", "never"))).json()["id"]
     assert total(c) == (2, 1, 1, 2)
     assert [(r["id"], r["hits"], r["new"]) for r in summary(c)["runs"]] == [(second, 3, 2), (first, 1, 1)]
@@ -161,20 +225,26 @@ def test_each_core_has_its_own_coverage(c):
     prepared(c)
     add(c, export(with_states("ok", "never", "never", "never", "never", "never")), core="H0", complete=True)
     assert (summary(c, "H1"), summary(c, "F"), summary(c, "M")) == (None, None, None)
-    assert (total(c, "H0"), total(c, "H")) == ((1, 0, 3, 2), (1, 0, 0, 5))  # H1 may still run the other lines.
+    assert (total(c, "H0"), total(c, "H")) == (
+        (1, 0, 3, 2),
+        (1, 0, 0, 5),
+    )  # H1 may still run the other lines.
     assert summary(c, "H")["cores"] == {"H0": "complete", "H1": "none"}
     add(c, export(with_states("never", "ok", "never", "never", "never", "never")), core="H1", complete=True)
     assert (total(c, "H0"), total(c, "H1"), total(c, "H")) == ((1, 0, 3, 2), (1, 0, 3, 2), (2, 0, 2, 2))
 
 
-@pytest.mark.parametrize("data, says", [
-    (export(shift=0x40), "does not belong to"),
-    (export()[:-60], "incomplete"),
-    (export(metric="statement"), "ObjectCode"),
-    (export(with_states("ok", "surprise")), "surprise"),
-    (b"<a></a>", "not a TRACE32"),
-    (export().replace(b"ListLine", b"ListFunc"), "Use COVerage.EXPORT.ListLine"),
-])
+@pytest.mark.parametrize(
+    "data, says",
+    [
+        (export(shift=0x40), "does not belong to"),
+        (export()[:-60], "incomplete"),
+        (export(metric="statement"), "ObjectCode"),
+        (export(with_states("ok", "surprise")), "surprise"),
+        (b"<a></a>", "not a TRACE32"),
+        (export().replace(b"ListLine", b"ListFunc"), "Use COVerage.EXPORT.ListLine"),
+    ],
+)
 def test_unusable_exports_are_refused(c, data, says):
     answer = add(c, data)
     assert answer.status_code == 422 and says in answer.json()["detail"]
@@ -198,7 +268,18 @@ def test_reads_an_overlay_id(tmp_path):
     path = tmp_path / "x.xml"
     path.write_bytes(export(ROWS[4:5]).replace(b"P:0:", b"P:0x2:"))
     ((block, result),) = read_export(path)["programs"]["sample_FCore"]["blocks"].items()
-    assert block == (0x23000, 0x23003, "2", "D:/build/RELEASE/src/main.cpp", 4, "main", "overlay_read(int)", 0x23000, 4, 0)
+    assert block == (
+        0x23000,
+        0x23003,
+        "2",
+        "D:/build/RELEASE/src/main.cpp",
+        4,
+        "main",
+        "overlay_read(int)",
+        0x23000,
+        4,
+        0,
+    )
     assert result == Result(FULL, 4)
     path.write_bytes(export(ROWS[4:5]).replace(b"P:0:", b"what"))
     with pytest.raises(CoverageError):

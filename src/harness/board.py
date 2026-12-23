@@ -30,7 +30,10 @@ class Process:
     def __init__(self, args: list[str], copy: Path | None = None):
         try:
             self._process = subprocess.Popen(
-                [*adb_command(), *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                [*adb_command(), *args],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except OSError as error:
@@ -42,14 +45,14 @@ class Process:
         self._reader.start()
 
     def _read(self, copy: Path | None) -> None:
-        with (copy.open("wb") if copy else open(os.devnull, "wb")) as out:
+        with copy.open("wb") if copy else open(os.devnull, "wb") as out:
             for raw in self._process.stdout:
                 # A progress display overwrites its line, so only its last state counts.
                 line = raw.decode("utf-8", "replace").rstrip("\r\n").rsplit("\r", 1)[-1]
                 # The tester may not end its last line, so our mark can follow its text.
                 text, exit_mark, code = line.partition(EXIT)
-                if line.startswith(SHELL) and line[len(SHELL):].isdigit():
-                    self.shell = int(line[len(SHELL):])
+                if line.startswith(SHELL) and line[len(SHELL) :].isdigit():
+                    self.shell = int(line[len(SHELL) :])
                     continue
                 if exit_mark and code.isdigit():
                     self.exit = int(code)
@@ -102,7 +105,9 @@ class Board:
                 raise Stopped
             if time.monotonic() > end:
                 process.kill()
-                raise StepFailed(f"{what} did not finish within {limit:g} s. {_last(lines + process.lines())}".strip())
+                raise StepFailed(
+                    f"{what} did not finish within {limit:g} s. {_last(lines + process.lines())}".strip()
+                )
             lines += process.lines()
             time.sleep(0.02)
         return "\n".join(lines + process.lines()).strip()
@@ -130,7 +135,9 @@ class Board:
         self._run.log("host", script)
         code, output = self.shell(script, limit)
         if code:
-            raise StepFailed(f"{script} failed with exit code {code}: {_last(output.splitlines()) or 'no output'}")
+            raise StepFailed(
+                f"{script} failed with exit code {code}: {_last(output.splitlines()) or 'no output'}"
+            )
         return output
 
     def root(self) -> None:
@@ -177,8 +184,10 @@ class Board:
         first = f"kill -9 {process.shell} 2>/dev/null\n" if process and process.shell else ""
         name = shlex.quote(tester)
         code, _ = self.shell(
-            f"{first}for i in 1 2 3 4 5 6 7 8 9 10; do\np=$(pidof {name})\n[ -z \"$p\" ] && exit 0\nkill -9 $p\nsleep 0.3\ndone\nexit 1",
-            30, stoppable=False)
+            f'{first}for i in 1 2 3 4 5 6 7 8 9 10; do\np=$(pidof {name})\n[ -z "$p" ] && exit 0\nkill -9 $p\nsleep 0.3\ndone\nexit 1',
+            30,
+            stoppable=False,
+        )
         if process and process.running:
             process.kill()
         return code == 0
@@ -192,5 +201,5 @@ def _last(lines: list[str]) -> str:
 
 
 def runs(command: str, tester: str) -> bool:
-    """Does this command start the tester with this file name?"""
-    return bool(re.search(rf"(?<![\w.-]){re.escape(tester)}(?![\w.-])", command))
+    """Does this command start the copy of the tester in /data? The shell does not find it by its name alone."""
+    return bool(re.search(rf"(?<![\w./-])(?:\./|{DATA}/){re.escape(tester)}(?![\w./-])", command))

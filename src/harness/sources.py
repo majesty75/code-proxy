@@ -123,27 +123,64 @@ def build(root: Path, target: Path, progress: Callable[[int, int], None]) -> dic
             for kind, function, first, last, body in chunks(text, path.suffix.lower() in CPP_FILES):
                 count += 1
                 functions += kind == "function"
-                db.execute("INSERT INTO chunk VALUES (?,?,?,?,?,?,?)", (count, name, kind, function, first, last, body))
-                db.execute("INSERT INTO word (rowid, name, body) VALUES (?,?,?)",
-                           (count, words(f"{function} {path.stem}"), words(body)))
+                db.execute(
+                    "INSERT INTO chunk VALUES (?,?,?,?,?,?,?)",
+                    (count, name, kind, function, first, last, body),
+                )
+                db.execute(
+                    "INSERT INTO word (rowid, name, body) VALUES (?,?,?)",
+                    (count, words(f"{function} {path.stem}"), words(body)),
+                )
         db.commit()
     finally:
         db.close()
     return {"files": len(files) - len(skipped), "functions": functions, "chunks": count, "skipped": skipped}
 
 
+def _rows(index: Path, sql: str, args: tuple) -> list[dict]:
+    db = sqlite3.connect(f"{index.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        db.row_factory = sqlite3.Row
+        return [dict(r) for r in db.execute(sql, args)]
+    finally:
+        db.close()
+
+
+def users(index: Path, name: str, limit: int = 200) -> list[dict]:
+    """Functions whose text holds this name, without those called that. The text decides, so a comment also counts."""
+    rows = _rows(
+        index,
+        "SELECT file, chunk.name, first, last, text FROM word JOIN chunk ON chunk.id = word.rowid"
+        " WHERE word MATCH ? AND kind = 'function' ORDER BY file, first LIMIT ?",
+        (f'body : "{name.lower()}"', limit),
+    )
+    return [
+        r for r in rows if base_name(r["name"]) != name and re.search(rf"\b{re.escape(name)}\b", r["text"])
+    ]
+
+
+def defined(index: Path, name: str) -> bool:
+    return bool(
+        _rows(
+            index,
+            "SELECT 1 FROM chunk WHERE name = ? OR name LIKE ? ESCAPE '!' LIMIT 1",
+            (name, "%::" + re.sub(r"([!%_])", r"!\1", name)),
+        )
+    )
+
+
+def base_name(function: str) -> str:
+    """CEXECom::Handle(int) is Handle."""
+    return function.split("(")[0].split("::")[-1].strip()
+
+
 def search(index: Path, query: str, limit: int = 10) -> list[dict]:
     terms = dict.fromkeys(words(query).lower().split())
     if not terms:
         return []
-    db = sqlite3.connect(f"{index.resolve().as_uri()}?mode=ro", uri=True)
-    try:
-        db.row_factory = sqlite3.Row
-        rows = db.execute(
-            "SELECT file, kind, chunk.name, first, last, text FROM word JOIN chunk ON chunk.id = word.rowid"
-            " WHERE word MATCH ? ORDER BY bm25(word, 6.0, 1.0) LIMIT ?",
-            (" OR ".join(f'"{t}"' for t in terms), limit),
-        )
-        return [dict(r) for r in rows]
-    finally:
-        db.close()
+    return _rows(
+        index,
+        "SELECT file, kind, chunk.name, first, last, text FROM word JOIN chunk ON chunk.id = word.rowid"
+        " WHERE word MATCH ? ORDER BY bm25(word, 6.0, 1.0) LIMIT ?",
+        (" OR ".join(f'"{t}"' for t in terms), limit),
+    )

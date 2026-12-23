@@ -1,0 +1,54 @@
+{
+  "OPEN": {
+    "title": "Not explained yet",
+    "next": "Find out why it did not run"
+  },
+  "HOST_TEST_GAP": {
+    "title": "Missing host test",
+    "next": "Write a test"
+  },
+  "STATE_DEPENDENT": {
+    "title": "Needs a device state",
+    "next": "Add setup steps, such as filling the device"
+  },
+  "BACKGROUND": {
+    "title": "Background work",
+    "next": "Add idle time or load"
+  },
+  "EXPECTED_NOT_OBSERVED": {
+    "title": "Test should have reached it",
+    "next": "Check the test and the trace"
+  },
+  "ERROR_RECOVERY": {
+    "title": "Error handling",
+    "next": "Inject the error"
+  },
+  "POWER_OR_BOOT": {
+    "title": "Power loss or boot",
+    "next": "Use a separate method. Attaching after boot cannot record it"
+  },
+  "DEVICE_VARIANT": {
+    "title": "Hardware or NAND variant",
+    "next": "Run on that hardware"
+  },
+  "DEAD_CODE_CANDIDATE": {
+    "title": "Possibly dead code",
+    "next": "Ask the code owner"
+  },
+  "CORE_UNMEASURED": {
+    "title": "Core not recorded",
+    "next": "Record that core"
+  },
+  "OVERLAY_UNRESOLVED": {
+    "title": "Overlay unclear",
+    "next": "Finish the overlay test first"
+  },
+  "TRACE_UNRELIABLE": {
+    "title": "No complete recording",
+    "next": "Record again without errors"
+  },
+  "UNKNOWN": {
+    "title": "Reason unknown",
+    "next": "An engineer looks at it"
+  }
+}

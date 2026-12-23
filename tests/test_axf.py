@@ -27,11 +27,14 @@ def test_other_files_are_refused(tmp_path):
         axf.analyse(bad)
 
 
-@pytest.mark.parametrize("parts,path", [
-    ((r"C:\fw\build", r"..\src", "a.cpp"), "C:/fw/src/a.cpp"),
-    ((r"C:\fw", "", r"D:\x\a.h"), "D:/x/a.h"),
-    (("/fw", "inc/./sub", "a.h"), "/fw/inc/sub/a.h"),
-])
+@pytest.mark.parametrize(
+    "parts,path",
+    [
+        ((r"C:\fw\build", r"..\src", "a.cpp"), "C:/fw/src/a.cpp"),
+        ((r"C:\fw", "", r"D:\x\a.h"), "D:/x/a.h"),
+        (("/fw", "inc/./sub", "a.h"), "/fw/inc/sub/a.h"),
+    ],
+)
 def test_paths_from_another_machine(parts, path):
     assert axf._join(*parts) == path
 
@@ -45,6 +48,13 @@ def test_sources_match_on_the_path_ending(tmp_path):
     for name in ("h/main.cpp", "f/main.cpp", "f/only.cpp"):
         (tmp_path / name).parent.mkdir(exist_ok=True)
         (tmp_path / name).touch()
-    sources = dict.fromkeys(["C:/old/F/main.cpp", "C:/old/x/main.cpp", "C:/old/z/Only.cpp", "C:/old/gone.cpp"], 1)
+    sources = dict.fromkeys(
+        ["C:/old/F/main.cpp", "C:/old/x/main.cpp", "C:/old/z/Only.cpp", "C:/old/gone.cpp"], 1
+    )
     result = axf.match_sources(sources, axf.index_sources(tmp_path))
-    assert result == {"total": 4, "found": 2, "ambiguous": ["C:/old/x/main.cpp"], "missing": ["C:/old/gone.cpp"]}
+    assert result == {
+        "total": 4,
+        "found": 2,
+        "ambiguous": ["C:/old/x/main.cpp"],
+        "missing": ["C:/old/gone.cpp"],
+    }

@@ -1,6 +1,6 @@
 """Records one test: board, TRACE32, recording, export and import of the coverage.
 
-Every step is plain code. The steps and their order are described in PLAN.md, Part 1.
+Every step is plain code. The steps and their order are described in PLAN.md.
 """
 
 import json
@@ -9,12 +9,16 @@ import re
 import shlex
 import shutil
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from .board import DATA, Board, Process
+from .configuration import Settings
 from .coverage import Coverage, CoverageError
+from .insights.evidence import closures
 from .runner import Run, StepFailed, Stopped
+from .telemetry import Samples
 from .trace32 import Refused, Trace32, Trace32Error, close_all, source_file
 
 log = logging.getLogger(__name__)
@@ -26,6 +30,8 @@ EXPORT_LIMIT = 3600
 ARMED, STREAM = 1, 5  # Values of Trace.STATE() and Analyzer.MODE().
 MINUTE = 60
 SAMPLES = 40  # Records that are checked for source code.
+NOT_STARTED = (126, 127)  # Exit codes of a shell that could not start the command.
+SIGNALS = range(129, 160)  # Exit codes of a shell whose command was ended by a signal, such as a crash.
 
 
 class Lines:
@@ -74,7 +80,14 @@ class Recorder:
 
     simulated = False
 
-    def __init__(self, folder: Path, file: Callable[[str, str], Path], coverage: Coverage, axf_is_read: Callable[[str], bool], imported: Callable[[], None]):
+    def __init__(
+        self,
+        folder: Path,
+        file: Callable[[str, str], Path],
+        coverage: Coverage,
+        axf_is_read: Callable[[str], bool],
+        imported: Callable[[], None],
+    ):
         """file: finds a file of a project by its kind and hash. axf_is_read: the AXF has been analysed.
         imported: called when the coverage store has changed."""
         self._folder, self._file, self._coverage = folder, file, coverage
@@ -85,10 +98,11 @@ class Recorder:
         recording = Recording(run, self._file, self._coverage, self._axf_is_read, self._imported)
         try:
             recording.make_folder(self._folder)
-            recording.prepare_board()
-            recording.check_trace(self._powerview)
-            recording.record()
-            recording.export()
+            with recording.board_time():
+                recording.prepare_board()
+                recording.check_trace(self._powerview)
+                recording.record()
+                recording.export()
             return recording.merge()
         except (Trace32Error, StepFailed, Stopped) as error:
             recording.problem = str(error) or "Stopped by the user"
@@ -101,18 +115,23 @@ class Recorder:
         finally:
             self._powerview = recording.trace32.process or self._powerview
             recording.trace32.disconnect()
+            run.report(powerview=None)
             recording.save()
 
 
 class Recording:
-    def __init__(self, run: Run, file: Callable, coverage: Coverage, axf_is_read: Callable, imported: Callable):
+    def __init__(
+        self, run: Run, file: Callable, coverage: Coverage, axf_is_read: Callable, imported: Callable
+    ):
         self.run = run
         self._coverage, self._axf_is_read, self._imported = coverage, axf_is_read, imported
         hashes = run.inputs["hashes"]
-        self.driver, self.tester, self.axf = (file(kind, hashes[kind]) for kind in ("driver", "tester", "axf"))
+        self.driver, self.tester, self.axf = (
+            file(kind, hashes[kind]) for kind in ("driver", "tester", "axf")
+        )
         self.core, self.sha = run.inputs["core"], hashes["axf"]
         self.board = Board(run, run.inputs["device"])
-        self.trace32 = Trace32(run.stop)
+        self.trace32 = Trace32(run.stop, self.powerview)
         self.folder: Path | None = None
         self.problem = ""
         self.ended = ""  # Why the test did not run to its end: "stopped", "timeout" or "".
@@ -121,6 +140,29 @@ class Recording:
 
     def say(self, text: str) -> None:
         self.run.log("trace32", text)
+
+    def powerview(self, state: dict) -> None:
+        """Shows what PowerView does, and logs when it is blocked and when it goes on."""
+        blocked = ("dialog", "stuck")
+        before = (self.run.result.get("powerview") or {}).get("state")
+        self.run.report(powerview=state)
+        if state["state"] == before:
+            return
+        if state["state"] == "dialog":
+            self.say(f"PowerView is blocked by a message: {state['text']}")
+        elif state["state"] == "stuck":
+            self.say(f"PowerView does not answer and does no work, during {state['doing']}")
+        elif before in blocked:
+            self.say("PowerView goes on")
+
+    @contextmanager
+    def board_time(self) -> Iterator[None]:
+        """Reports how long this run needed the board and TRACE32, also when it fails."""
+        began = time.monotonic()
+        try:
+            yield
+        finally:
+            self.run.report(board_seconds=round(time.monotonic() - began, 1))
 
     # The run folder
 
@@ -147,10 +189,19 @@ class Recording:
         if not self.folder:
             return
         if self.problem:
-            self.run.steps = {step: "failed" if state == "started" else state for step, state in self.run.steps.items()}
+            self.run.steps = {
+                step: "failed" if state == "started" else state for step, state in self.run.steps.items()
+            }
         record = {
-            "run": self.run.id, "inputs": self.run.inputs, "steps": self.run.steps, "problem": self.problem,
-            **{k: v for k, v in self.run.result.items() if k not in ("folder", "files", "deadline")},
+            "run": self.run.id,
+            "inputs": self.run.inputs,
+            "steps": self.run.steps,
+            "problem": self.problem,
+            **{
+                k: v
+                for k, v in self.run.result.items()
+                if k not in ("folder", "files", "deadline", "powerview")
+            },
         }
         try:
             (self.folder / "result.json").write_text(json.dumps(record, indent=2), "utf-8")
@@ -159,7 +210,13 @@ class Recording:
             log.exception("The record of run %s could not be saved", self.run.id)
 
     def list_files(self) -> None:
-        self.run.report(files=[{"name": f.name, "size": f.stat().st_size} for f in sorted(self.folder.iterdir()) if f.is_file()])
+        self.run.report(
+            files=[
+                {"name": f.name, "size": f.stat().st_size}
+                for f in sorted(self.folder.iterdir())
+                if f.is_file()
+            ]
+        )
 
     # Steps 1 to 5: the board
 
@@ -198,11 +255,15 @@ class Recording:
         if self.ended:
             raise StepFailed(f"tl_init did not finish within {TL_INIT_LIMIT} s")
         if not output["passed"]:
-            raise StepFailed(f"tl_init did not print PASSED (exit code {process.exit}). If the core was left halted, restart the board")
+            raise StepFailed(
+                f"tl_init did not print PASSED (exit code {process.exit}). If the core was left halted, restart the board"
+            )
         run.log("device", "initialised, tl_init PASSED")
         run.done()
 
-    def _test(self, command: str, file: str, limit: float, watch: Callable[[], None] = lambda: None) -> tuple[dict, Process]:
+    def _test(
+        self, command: str, file: str, limit: float, watch: Callable[[dict], None] = lambda counts: None
+    ) -> tuple[dict, Process]:
         """Runs a tester command to its end, or until the limit or Stop. Counts the lines with a result."""
         process = self.board.start(command, self.folder / file)
         lines, counts = Lines(self.run, file), {"passed": 0, "failed": 0}
@@ -217,7 +278,7 @@ class Recording:
         try:
             while process.running and not self.ended:
                 read()
-                watch()
+                watch(counts)
                 if self.run.stop.wait(0.1):
                     self.ended = "stopped"
                 elif end and time.monotonic() > end:
@@ -228,7 +289,10 @@ class Recording:
                 self.run.log("tester", f"ending {self.tester.name} on the board")
                 try:
                     if not self.board.end(self.tester.name, process):
-                        self.run.log("host", f"{self.tester.name} could not be killed. Restart the board before the next run")
+                        self.run.log(
+                            "host",
+                            f"{self.tester.name} could not be killed. Restart the board before the next run",
+                        )
                 except StepFailed as error:
                     self.run.log("host", str(error))
                 process.kill()
@@ -265,7 +329,9 @@ class Recording:
         if not t32.ask("STATE.RUN()"):
             self.say("the core was halted, Go")
             t32.cmd("Go")
-        run.log("powertrace", f"attached to {self.core}, trace method {t32.ask_or('unknown', 'Trace.METHOD()')}")
+        run.log(
+            "powertrace", f"attached to {self.core}, trace method {t32.ask_or('unknown', 'Trace.METHOD()')}"
+        )
         run.done()
 
         run.start("arm")
@@ -285,7 +351,9 @@ class Recording:
         run.report(burst=burst)
         self.say(f"{burst['flow_errors']:,} flow errors, {burst['fifo_overflows']:,} FIFO overflows")
         if burst["flow_errors"] or burst["fifo_overflows"]:
-            raise StepFailed(f"Burst check: {burst['flow_errors']:,} flow errors and {burst['fifo_overflows']:,} FIFO overflows, none are allowed")
+            raise StepFailed(
+                f"Burst check: {burst['flow_errors']:,} flow errors and {burst['fifo_overflows']:,} FIFO overflows, none are allowed"
+            )
         self._check_source(burst)
         run.done()
 
@@ -337,8 +405,10 @@ class Recording:
             raise StepFailed("Burst check: no record has a program address, so the trace cannot be decoded")
         if not seen:
             raise StepFailed(
-                f"Burst check: TRACE32 names the source file {missing}, but it does not exist on this PC. Set the source path in the CMM script" if missing
-                else "Burst check: TRACE32 knows no source for the recorded code. Check that the CMM script loads the AXF with symbols")
+                f"Burst check: TRACE32 names the source file {missing}, but it does not exist on this PC. Set the source path in the CMM script"
+                if missing
+                else "Burst check: TRACE32 knows no source for the recorded code. Check that the CMM script loads the AXF with symbols"
+            )
         self.say(f"source found for {seen} of {checked} checked addresses")
 
     # Step 10: the recording
@@ -352,16 +422,20 @@ class Recording:
             run.report(deadline=time.time() + minutes * MINUTE)
         command = run.inputs["command"]
         run.log("tester", command)
-        next_look, next_word, over = 0.0, time.monotonic() + 5, False
+        began, samples = time.monotonic(), Samples()
+        next_look, next_word, over = 0.0, began + 5, False
 
         def ended_early() -> bool:
             state = t32.ask("Trace.STATE()", stoppable=False)  # Stop must not cost us the recording.
             if state != ARMED:
                 self.limits.append("the recording ended before the test")
-                run.log("powertrace", f"The recording ended before the test (state {state}). The trace file or the disk may be full")
+                run.log(
+                    "powertrace",
+                    f"The recording ended before the test (state {state}). The trace file or the disk may be full",
+                )
             return state != ARMED
 
-        def watch() -> None:
+        def watch(counts: dict) -> None:
             nonlocal next_look, next_word, over
             now = time.monotonic()
             if over or now < next_look:
@@ -369,11 +443,16 @@ class Recording:
             next_look = now + 2
             if ended_early():
                 over = True
-            elif now >= next_word:
+                return
+            if not samples.due(now - began):
+                return
+            records = t32.ask_or(None, "Trace.RECORDS()", stoppable=False)
+            if records is None:
+                return
+            run.report(samples=samples.add(now - began, int(records), counts))
+            if now >= next_word:
                 next_word = now + 30
-                records = t32.ask_or(None, "Trace.RECORDS()", stoppable=False)
-                if records is not None:
-                    run.log("powertrace", f"{int(records):,} records")
+                run.log("powertrace", f"{int(records):,} records")
 
         try:
             counts, process = self._test(command, "tester.log", minutes * MINUTE, watch)
@@ -383,29 +462,54 @@ class Recording:
         run.stop.clear()
         if not over:
             ended_early()
+        state = str(t32.ask("STATE.TARGET()", stoppable=False))
         t32.cmd("Trace.OFF")
+        if "running" not in state.lower() or re.search("reset|down", state.lower()):
+            # A halted core runs nothing, and a reset can switch the trace off without a flow error.
+            self.limits.append("the core did not run to the end of the test")
+            run.log("powertrace", f"The core does not run after the test: {state}")
 
         test = counts | {"exit_code": process.exit, "ended": self.ended or "finished"}
         if self.ended:
-            self.limits.append("the test was stopped" if self.ended == "stopped" else f"the test timed out after {minutes} min")
+            self.limits.append(
+                "the test was stopped"
+                if self.ended == "stopped"
+                else f"the test timed out after {minutes} min"
+            )
         elif process.exit is None:
             test["ended"] = "lost"
             self.limits.append("the connection to the test broke")
+        elif process.exit in NOT_STARTED:
+            self.limits.append("a command of the test could not be started")
+        elif process.exit in SIGNALS:
+            self.limits.append("the test crashed or was killed")
         run.report(test=test)
-        run.log("host", {
-            "finished": f"exit code {process.exit}, {counts['passed']:,} lines with PASSED, {counts['failed']:,} with FAILED",
-            "stopped": "stopped by the user", "timeout": f"timed out after {minutes} min",
-            "lost": "ADB ended without an exit code. The board may have restarted",
-        }[test["ended"]])
+        run.log(
+            "host",
+            {
+                "finished": f"exit code {process.exit}, {counts['passed']:,} lines with PASSED, {counts['failed']:,} with FAILED",
+                "stopped": "stopped by the user",
+                "timeout": f"timed out after {minutes} min",
+                "lost": "ADB ended without an exit code. The board may have restarted",
+            }[test["ended"]],
+        )
+        if process.exit in NOT_STARTED and not counts["passed"] + counts["failed"]:
+            raise StepFailed(
+                f"The test did not start (exit code {process.exit}), so nothing was merged. Check the test command and tester.log"
+            )
 
         # Waits until TRACE32 has received everything that PowerTrace still holds.
+        seconds = time.monotonic() - began
         records = int(t32.ask("Trace.RECORDS()", None))
         run.log("powertrace", f"{records:,} records in all")
         size = t32.ask_or(0, "Trace.SIZE()") or 0
         if t32.ask_or(None, "Analyzer.MODE()") != STREAM and 0.99 * size <= records <= size:
             self.limits.append("the trace buffer was full")
-            run.log("powertrace", "The trace buffer was full, so part of the test is missing. STREAM mode avoids this")
-        run.report(records=records)
+            run.log(
+                "powertrace",
+                "The trace buffer was full, so part of the test is missing. STREAM mode avoids this",
+            )
+        run.report(records=records, samples=samples.add(seconds, records, counts))
         run.done()
 
     # Step 11: the export
@@ -445,7 +549,9 @@ class Recording:
         self._export("COVerage.EXPORT.ListLine", "results.xml", b"</TRACE32>")
         self.list_files()
         if as_json:
-            self._extra("JSON export", lambda: self._export("COVerage.EXPORT.JSON", "results.json", (b"}", b"]")))
+            self._extra(
+                "JSON export", lambda: self._export("COVerage.EXPORT.JSON", "results.json", (b"}", b"]"))
+            )
         if run.settings["keep_trace"]:
             self._extra("raw trace", self._keep_trace)
         run.log("store", "export complete")
@@ -468,12 +574,15 @@ class Recording:
         self.say(f"{_number(self.flow_errors)} flow errors, {_number(overflows)} FIFO overflows")
 
     def _resume(self) -> None:
-        """Lets the core run again. Without AutoArm OFF this would overwrite the recording."""
+        """Lets the core run again. With AutoArm or AutoInit on, this would overwrite or clear the recording."""
         if not self.trace32.connected:
-            self.say(f"Core {self.core} may still be halted. PowerView is closed when the next run starts. If tl_init fails then, restart the board")
+            self.say(
+                f"Core {self.core} may still be halted. PowerView is closed when the next run starts. If tl_init fails then, restart the board"
+            )
             return
         try:
             self.trace32.cmd("Trace.AutoArm OFF", stoppable=False)
+            self.trace32.cmd("Trace.AutoInit OFF", stoppable=False)
             self.trace32.cmd("Go", stoppable=False)
             self.say("Go, the core runs again")
         except Trace32Error as error:
@@ -506,7 +615,9 @@ class Recording:
     def _keep_trace(self) -> None:
         stream = self.trace32.ask_or(None, "Analyzer.MODE()") == STREAM
         self.say(f"saving the raw trace, {shutil.disk_usage(self.folder).free / 2**30:,.0f} GB are free")
-        self.trace32.checked(f'{"Trace.STREAMSAVE" if stream else "Trace.SAVE"} "{self.folder / "trace.sad"}"', None)
+        self.trace32.checked(
+            f'{"Trace.STREAMSAVE" if stream else "Trace.SAVE"} "{self.folder / "trace.sad"}"', None
+        )
         self.say("raw trace saved")
 
     # Into the coverage store
@@ -518,30 +629,48 @@ class Recording:
         run.report(verdict=verdict, limits=self.limits)
         if verdict == "quarantine":
             raise StepFailed(
-                f"The recording has {_number(self.flow_errors)} flow errors, so its coverage cannot be trusted and was not merged. The export is kept in the run folder")
-        run.log("store", "every check passed, so lines without a hit count as missed" if verdict == "accept"
-                else f"only hits count, because {' and '.join(self.limits)}")
+                f"The recording has {_number(self.flow_errors)} flow errors, so its coverage cannot be trusted and was not merged. The export is kept in the run folder"
+            )
+        run.log(
+            "store",
+            "every check passed, so lines without a hit count as missed"
+            if verdict == "accept"
+            else f"only hits count, because {' and '.join(self.limits)}",
+        )
         if not self._axf_is_read(self.sha):
             run.log("elf", "waiting until the AXF is read")
             end = time.monotonic() + 1800
             while not self._axf_is_read(self.sha) and time.monotonic() < end:
                 run.wait(0.5)
+        known = self._coverage.gap_list(run.project_id, self.core, self.sha)
         try:
             added = self._coverage.add(
-                run.project_id, self.folder / "results.xml", self.axf, self.sha, self.core, run.inputs["command"], verdict == "accept", run.id)
+                run.project_id,
+                self.folder / "results.xml",
+                self.axf,
+                self.sha,
+                self.core,
+                run.inputs["command"],
+                verdict == "accept",
+                run.id,
+            )
         except CoverageError as error:
             raise StepFailed(f"{error}. The export is kept in the run folder") from None
         run.log("elf", "addresses match the AXF")
-        merged = next(r for r in self._coverage.summary(run.project_id, self.core, self.sha)["runs"] if r["id"] == added["id"])
-        run.report(coverage={"id": added["id"], "hits": merged["hits"], "new": merged["new"]})
+        change = self._coverage.change(run.project_id, self.core, self.sha, added["id"])
+        reached = self._coverage.reached_gaps(run.project_id, self.core, self.sha, added["id"], known)
+        policy = Settings.model_validate(run.settings).triage
+        run.report(coverage={"id": added["id"]} | change, closures=closures(reached, policy))
         self._imported()
-        run.log("store", f"{merged['hits']:,} lines ran, {merged['new']:,} of them for the first time")
+        run.log("store", f"{change['hits']:,} lines ran, {change['new']:,} of them for the first time")
         run.done()
-        text = f"{merged['hits']:,} lines ran, {merged['new']:,} of them for the first time."
+        text = f"{change['hits']:,} lines ran, {change['new']:,} of them for the first time."
         if self.ended:
             run.status = "stopped"
             return f"{'Stopped by the user' if self.ended == 'stopped' else 'Timed out'}. The recorded part was merged: {text}"
-        return f"Coverage merged: {text}" + (f" Only hits count, because {' and '.join(self.limits)}." if self.limits else "")
+        return f"Coverage merged: {text}" + (
+            f" Only hits count, because {' and '.join(self.limits)}." if self.limits else ""
+        )
 
 
 def _number(count: int | None) -> str:

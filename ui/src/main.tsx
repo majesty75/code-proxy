@@ -1,11 +1,11 @@
-import '@fontsource-variable/inter'
-import '@fontsource/ibm-plex-mono/400.css'
-import './theme.css'
-import './app.css'
+import '@fontsource-variable/geist'
+import '@fontsource-variable/jetbrains-mono'
+import './styles/theme.css'
+import './styles/workbench.css'
+import './styles/charts.css'
+import './styles/features.css'
 import { createRoot } from 'react-dom/client'
-import { App } from './App'
+import { App } from './app/App'
 
-// A file dropped next to a drop box must not replace this page.
-for (const type of ['dragover', 'drop']) window.addEventListener(type, (e) => e.preventDefault())
-
+for (const type of ['dragover', 'drop']) window.addEventListener(type, (event) => event.preventDefault())
 createRoot(document.getElementById('root')!).render(<App />)

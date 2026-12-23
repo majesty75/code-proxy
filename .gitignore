@@ -4,4 +4,5 @@ __pycache__/
 node_modules/
 dist/
 src/harness/web/
+src/harness/checks.json
 .DS_Store

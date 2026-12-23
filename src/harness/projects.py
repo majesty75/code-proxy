@@ -20,7 +20,6 @@ from .store import Store
 
 log = logging.getLogger(__name__)
 
-IMAGES = ("H", "F", "M")
 # The two source folders of a project: prefix of what is stored about them, column with the folder, name for the user.
 SOURCES = {"": ("source_root", "source"), "tester_": ("tester_root", "UfsTester source")}
 ELF_MAGIC = b"\x7fELF"
@@ -44,7 +43,9 @@ class Upload:
 
     def write(self, data: bytes) -> None:
         if not self.size and data and self.kind in ("axf", "driver") and not data.startswith(ELF_MAGIC):
-            raise ProjectError(f"{self.name} is not {'an AXF' if self.kind == 'axf' else 'a kernel module'} file")
+            raise ProjectError(
+                f"{self.name} is not {'an AXF' if self.kind == 'axf' else 'a kernel module'} file"
+            )
         self._out.write(data)
         self._hash.update(data)
         self.size += len(data)
@@ -57,7 +58,9 @@ class Upload:
 class Projects:
     def __init__(self, store: Store, hub: Hub, folder: Path):
         self._store, self._hub, self._folder = store, hub, folder
-        self._pool = ThreadPoolExecutor(1, "prepare")  # Large AXF files use a lot of memory, so one at a time.
+        self._pool = ThreadPoolExecutor(
+            1, "prepare"
+        )  # Large AXF files use a lot of memory, so one at a time.
         self._lock = threading.RLock()
         self._waiting: dict[int, int] = {}  # Unfinished preparations per project.
         self._progress: dict[int, str] = {}
@@ -115,8 +118,10 @@ class Projects:
             if not project:
                 return
             self._store.change_project(
-                project_id, files=[f for f in project["files"] if f != file_id],
-                axfs={image: f for image, f in project["axfs"].items() if f != file_id})
+                project_id,
+                files=[f for f in project["files"] if f != file_id],
+                axfs={image: f for image, f in project["axfs"].items() if f != file_id},
+            )
             self._drop_file(file_id)
             if file_id in project["axfs"].values():
                 self._queue(project_id)  # What was wrong with this AXF no longer matters.
@@ -174,19 +179,33 @@ class Projects:
         found = []
         for item in self._store.projects():
             prepared, axfs = item["prepared"], {}
-            for image in IMAGES:
+            for image in item["axfs"]:
                 if file := files.get(item["axfs"].get(image)):
                     stats = self._store.axf(file["sha256"])
-                    axfs[image] = file | {"stats": stats and {k: v for k, v in stats.items() if k != "sources"}}
-            found.append({
-                "id": item["id"], "name": item["name"], "source_root": item["source_root"],
-                "tester_root": item["tester_root"], "tester_sources": prepared.get("tester_sources"), "axfs": axfs,
-                "files": [files[f] for f in reversed(item["files"]) if f in files],
-                "state": "preparing" if item["id"] in self._waiting else "failed" if prepared.get("problem") else "ready",
-                "progress": self._progress.get(item["id"], ""),
-                "problem": prepared.get("problem", ""), "sources": prepared.get("sources"),
-                "matches": prepared.get("matches", {}), "prepared_at": prepared.get("at"),
-            })
+                    axfs[image] = file | {
+                        "stats": stats and {k: v for k, v in stats.items() if k != "sources"}
+                    }
+            found.append(
+                {
+                    "id": item["id"],
+                    "name": item["name"],
+                    "source_root": item["source_root"],
+                    "tester_root": item["tester_root"],
+                    "tester_sources": prepared.get("tester_sources"),
+                    "axfs": axfs,
+                    "files": [files[f] for f in reversed(item["files"]) if f in files],
+                    "state": "preparing"
+                    if item["id"] in self._waiting
+                    else "failed"
+                    if prepared.get("problem")
+                    else "ready",
+                    "progress": self._progress.get(item["id"], ""),
+                    "problem": prepared.get("problem", ""),
+                    "sources": prepared.get("sources"),
+                    "matches": prepared.get("matches", {}),
+                    "prepared_at": prepared.get("at"),
+                }
+            )
         return found
 
     # Preparing: index the source, read the AXF files, then compare the two.
@@ -220,7 +239,10 @@ class Projects:
     def _prepare(self, project_id: int, again: bool) -> None:
         problems = []
         # The AXF files are read even when the source is unusable, because coverage only needs them.
-        for work in (*(partial(self._index, project_id, again, prefix) for prefix in SOURCES), partial(self._match, project_id)):
+        for work in (
+            *(partial(self._index, project_id, again, prefix) for prefix in SOURCES),
+            partial(self._match, project_id),
+        ):
             try:
                 work()
             except (axf.AxfError, OSError) as e:
@@ -253,7 +275,9 @@ class Projects:
             return
 
         def save(index: str | None, found: dict | None) -> None:
-            self._save(project_id, **{f"{prefix}index": index, f"{prefix}sources": found, f"{prefix}root": root})
+            self._save(
+                project_id, **{f"{prefix}index": index, f"{prefix}sources": found, f"{prefix}root": root}
+            )
 
         if not root:  # The tester source is optional.
             save(None, None)
@@ -310,8 +334,12 @@ class Projects:
                     continue
                 self._store.save_axf(file["sha256"], stats)
             match = axf.match_sources(stats["sources"], names)
-            matches[image] = {"total": match["total"], "found": match["found"],
-                              "missing": match["missing"][:20], "ambiguous": match["ambiguous"][:20]}
+            matches[image] = {
+                "total": match["total"],
+                "found": match["found"],
+                "missing": match["missing"][:20],
+                "ambiguous": match["ambiguous"][:20],
+            }
         self._save(project_id, matches=matches)
         if problems:
             raise axf.AxfError(". ".join(problems))

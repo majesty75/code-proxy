@@ -24,5 +24,5 @@ STEPS = (
     Step("export", "Coverage", "Export coverage"),
     Step("coverage", "Coverage", "Check and merge coverage"),
     Step("triage", "Triage", "Classify gaps"),
-    Step("review", "Report", "Hand over for review"),
+    Step("review", "Summary", "Summarize the run"),
 )

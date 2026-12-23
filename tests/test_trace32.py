@@ -16,8 +16,12 @@ def windows(monkeypatch):
         if args[0] == "taskkill":
             pc.killed.append(args[-1])
             if not pc.stubborn:
-                pc.listing = "".join(line for line in pc.listing.splitlines(True) if f'"{args[-1]}"' not in line)
-        return SimpleNamespace(stdout=pc.listing or "INFO: No tasks are running which match the specified criteria.\n")
+                pc.listing = "".join(
+                    line for line in pc.listing.splitlines(True) if f'"{args[-1]}"' not in line
+                )
+        return SimpleNamespace(
+            stdout=pc.listing or "INFO: No tasks are running which match the specified criteria.\n"
+        )
 
     monkeypatch.setattr(trace32, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(trace32.subprocess, "run", run)

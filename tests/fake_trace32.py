@@ -20,11 +20,14 @@ DEFAULT = {
     "mode": 5,  # 5 is STREAM.
     "size": 1 << 20,
     "target": "running",
+    "target_after": "",  # The same once the test runs, if it differs.
     "source": "",  # Path that sYmbol.SOURCEFILE gives.
     "xml": "",  # The export to hand out.
     "refuse": {},  # Start of a command: error text.
     "fail_silently": {},  # The same, but only ERROR.OCCURRED() tells.
-    "hang": [],  # Starts of commands that never answer.
+    "hang": [],  # Starts of commands that never answer. Functions only do so in a script and after the burst.
+    "hang_seconds": 1000,
+    "dialog_open": False,  # A script that waits reports an open dialog, as DIALOG.OK does.
     "start_delay": 0,
     "log": "",
 }
@@ -50,14 +53,23 @@ class PowerView:
         return self.s[name][min(max(self.arms, 1), 2) - 1]
 
     def trace_state(self) -> int:
-        if self.state == 1 and self.arms > 1 and self.s["ends_after"] is not None and time.time() - self.armed_at > self.s["ends_after"]:
+        if (
+            self.state == 1
+            and self.arms > 1
+            and self.s["ends_after"] is not None
+            and time.time() - self.armed_at > self.s["ends_after"]
+        ):
             self.state = 2
         return self.state
 
+    def hang(self, text: str) -> None:
+        if any(text.startswith(x) for x in self.s["hang"]):
+            self.s["hang"] = []
+            time.sleep(self.s["hang_seconds"])
+
     def command(self, text: str) -> None:
         self.log(text)
-        if any(text.startswith(x) for x in self.s["hang"]):
-            time.sleep(1000)
+        self.hang(text)
         for start, message in self.s["refuse"].items():
             if text.startswith(start):
                 raise Refused(message)
@@ -75,7 +87,13 @@ class PowerView:
         elif name == "ChDir.DO":
             if not Path(file).is_file():
                 raise Refused("file not found")
-            self.script = {"file": file, "lines": Path(file).read_text().splitlines(), "at": 0, "until": 0.0, "halted": False}
+            self.script = {
+                "file": file,
+                "lines": Path(file).read_text().splitlines(),
+                "at": 0,
+                "until": 0.0,
+                "halted": False,
+            }
         elif name == "Trace.Init":
             self.state = 0
         elif name == "Trace.Arm":
@@ -95,8 +113,17 @@ class PowerView:
             Path(file).write_text('{"files": []}\n')
         elif name in ("COVerage.SAVE", "Trace.STREAMSAVE", "Trace.SAVE"):
             Path(file).write_bytes(b"x" * 1000)
-        elif name not in ("AREA.CLOSE", "COVerage.RESet", "COVerage.METHOD", "COVerage.Option.SourceMetric", "COVerage.ADD",
-                          "ISTATistic.RESet", "ISTATistic.ADD", "Trace.AutoArm"):
+        elif name not in (
+            "AREA.CLOSE",
+            "COVerage.RESet",
+            "COVerage.METHOD",
+            "COVerage.Option.SourceMetric",
+            "COVerage.ADD",
+            "ISTATistic.RESet",
+            "ISTATistic.ADD",
+            "Trace.AutoArm",
+            "Trace.AutoInit",
+        ):
             raise Refused("unknown command")
 
     def depth(self) -> int:
@@ -119,21 +146,35 @@ class PowerView:
         return 1 if self.script else 0
 
     def function(self, text: str):
+        if self.script or self.arms > 1:
+            self.hang(text)
         name, _, argument = text.partition("(")
         argument = argument.rstrip(")")
         simple = {
-            "SOFTWARE.BUILD": (DECIMAL, 163000), "SOFTWARE.BUILD.BASE": (DECIMAL, 163000), "VERSION.PYRCL": (STRING, "OK"),
-            "VERSION.SOFTWARE": (STRING, "stand-in"), "STATE.TARGET": (STRING, self.s["target"]), "STATE.RUN": (BOOL, self.running),
-            "Trace.METHOD": (STRING, "Analyzer"), "Trace.STATE": (DECIMAL, self.trace_state()),
-            "Trace.RECORDS": (DECIMAL, self.now("records")), "Trace.SIZE": (DECIMAL, self.s["size"]), "Trace.FIRST": (DECIMAL, 0),
-            "Trace.FLOW.ERRORS": (DECIMAL, self.now("flow_errors")), "Analyzer.MODE": (DECIMAL, self.s["mode"]),
-            "FOUND.COUNT": (DECIMAL, self.found), "ERROR.OCCURRED": (BOOL, self.error is not None),
-            "ERROR.MESSAGE": (STRING, self.error[0] if self.error else ""), "ERROR.CMDLINE": (STRING, self.error[1] if self.error else ""),
+            "SOFTWARE.BUILD": (DECIMAL, 163000),
+            "SOFTWARE.BUILD.BASE": (DECIMAL, 163000),
+            "VERSION.PYRCL": (STRING, "OK"),
+            "VERSION.SOFTWARE": (STRING, "stand-in"),
+            "STATE.TARGET": (STRING, (self.arms > 1 and self.s["target_after"]) or self.s["target"]),
+            "STATE.RUN": (BOOL, self.running),
+            "Trace.METHOD": (STRING, "Analyzer"),
+            "Trace.STATE": (DECIMAL, self.trace_state()),
+            "Trace.RECORDS": (DECIMAL, self.now("records")),
+            "Trace.SIZE": (DECIMAL, self.s["size"]),
+            "Trace.FIRST": (DECIMAL, 0),
+            "Trace.FLOW.ERRORS": (DECIMAL, self.now("flow_errors")),
+            "Analyzer.MODE": (DECIMAL, self.s["mode"]),
+            "FOUND.COUNT": (DECIMAL, self.found),
+            "ERROR.OCCURRED": (BOOL, self.error is not None),
+            "ERROR.MESSAGE": (STRING, self.error[0] if self.error else ""),
+            "ERROR.CMDLINE": (STRING, self.error[1] if self.error else ""),
         }
         if name == "PRACTICE.StackDepth":
             return DECIMAL, self.depth()
         if name == "PRACTICE.CALLER.FILE":
             return STRING, self.script["file"] if self.script else ""
+        if name == "PRACTICE.CALLER.TEXT":
+            return STRING, self.script["lines"][self.script["at"] - 1] if self.script else ""
         if name == "PRACTICE.CALLER.LINE":
             return DECIMAL, self.script["at"] if self.script else 0
         if name == "Trace.RECORD.ADDRESS":
@@ -153,13 +194,21 @@ class PowerView:
             if option == 3:
                 self.depth()
                 s = self.script
-                return b"\0", struct.pack("<I", int(bool(s) and not s["halted"] and time.time() >= s["until"]))
+                waits = bool(s) and not s["halted"] and time.time() < s["until"]
+                runs = bool(s) and not s["halted"] and not waits
+                return b"\0", struct.pack("<I", 2 if waits and self.s["dialog_open"] else int(runs))
             text = data[4:].split(b"\0")[0].decode()
             if option == 4:
                 self.command(text)
                 return b"\0", b"\0" * 8
             kind, value = self.function(text)
-            value = ("TRUE()" if value else "FALSE()") if kind == BOOL else f"{value}." if kind == DECIMAL else str(value)
+            value = (
+                ("TRUE()" if value else "FALSE()")
+                if kind == BOOL
+                else f"{value}."
+                if kind == DECIMAL
+                else str(value)
+            )
             return b"\0", struct.pack("<II", kind, len(value.encode())) + value.encode()
         except Refused as error:
             text = str(error).encode()

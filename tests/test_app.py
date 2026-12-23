@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from harness import adb
-from harness.app import create_app
+from harness.app import create_app, listen
 from harness.demo import make_demo
 from harness.runner import Run
 from harness.steps import STEPS
@@ -35,7 +35,9 @@ def add_project(c, images=(), name="RC01", source_root=FIXTURES) -> int:
 
 
 def upload(c, kind, name, data, **params):
-    return c.post(f"/api/projects/{c.project}/files", params={"kind": kind, "name": name} | params, content=data)
+    return c.post(
+        f"/api/projects/{c.project}/files", params={"kind": kind, "name": name} | params, content=data
+    )
 
 
 def start(c, **inputs):
@@ -145,7 +147,9 @@ def test_projects_are_separate(tmp_path):
     # The TRACE32 setup is taken over, but not the script, which belongs to the product.
     assert new["settings"]["cores"]["F"] == {"cmm": "", "launch": "t32marm", "port": 20005}
     assert (new["settings"]["timeout_minutes"], new["files"], new["inputs"]["command"]) == (5, [], "")
-    assert "Choose a tester" in [p["text"] for p in c.post(f"/api/projects/{second}/check", json={"tester": tester}).json()]
+    assert "Choose a tester" in [
+        p["text"] for p in c.post(f"/api/projects/{second}/check", json={"tester": tester}).json()
+    ]
     assert upload(c, "tester", "UfsTester", b"one").json()["id"] == tester
     assert [r["project_id"] for r in c.get("/api/state").json()["runs"]] == [first]
 
@@ -164,7 +168,9 @@ def test_a_project_needs_a_name_and_a_source_folder(tmp_path):
     c = client(tmp_path)
     for name, root in ((" ", str(FIXTURES)), ("a", ""), ("a", str(tmp_path / "gone"))):
         assert c.post("/api/projects", json={"name": name, "source_root": root}).status_code == 422
-        assert c.put(f"/api/projects/{c.project}", json={"name": name, "source_root": root}).status_code == 422
+        assert (
+            c.put(f"/api/projects/{c.project}", json={"name": name, "source_root": root}).status_code == 422
+        )
     assert c.get("/api/projects/99/coverage").status_code == start_status(c, 99) == 404
 
 
@@ -209,7 +215,10 @@ def test_the_source_is_only_indexed_when_it_changes(tmp_path):
     (tmp_path / "empty").mkdir()
     c.put(f"/api/projects/{c.project}", json={"name": "a", "source_root": str(tmp_path / "empty")})
     assert "no C or C++ files" in prepared(c)["problem"]
-    assert list(index.iterdir()) == [] and c.get(f"/api/projects/{c.project}/search", params={"q": "a"}).status_code == 409
+    assert (
+        list(index.iterdir()) == []
+        and c.get(f"/api/projects/{c.project}/search", params={"q": "a"}).status_code == 409
+    )
 
 
 def test_the_tester_source_is_optional_and_searched_on_its_own(tmp_path):
@@ -219,7 +228,10 @@ def test_the_tester_source_is_optional_and_searched_on_its_own(tmp_path):
     (tests / "purge.cpp").write_text("int tc_purge_all() { return send_purge(); }\n")
 
     def save(tester_root, source_root=FIXTURES):
-        return c.put(f"/api/projects/{c.project}", json={"name": "RC01", "source_root": str(source_root), "tester_root": str(tester_root)})
+        return c.put(
+            f"/api/projects/{c.project}",
+            json={"name": "RC01", "source_root": str(source_root), "tester_root": str(tester_root)},
+        )
 
     def search(query, code):
         return c.get(f"/api/projects/{c.project}/search", params={"q": query, "code": code})
@@ -232,7 +244,11 @@ def test_the_tester_source_is_optional_and_searched_on_its_own(tmp_path):
 
     assert save(tests).status_code == 200
     project = prepared(c)
-    assert (project["state"], project["tester_sources"]["functions"], project["sources"]) == ("ready", 1, before["sources"])
+    assert (project["state"], project["tester_sources"]["functions"], project["sources"]) == (
+        "ready",
+        1,
+        before["sources"],
+    )
     assert firmware < set(index.iterdir())  # The firmware is not indexed again.
     assert [h["name"] for h in search("purge", "tester").json()] == ["tc_purge_all"]
     assert search("purge", "firmware").json() == []
@@ -241,13 +257,21 @@ def test_the_tester_source_is_optional_and_searched_on_its_own(tmp_path):
     (tmp_path / "empty").mkdir()
     save(tmp_path / "empty")
     project = prepared(c)
-    assert "UfsTester source folder contains no" in project["problem"] and project["tester_sources"] is None and project["sources"]
+    assert (
+        "UfsTester source folder contains no" in project["problem"]
+        and project["tester_sources"] is None
+        and project["sources"]
+    )
     assert set(index.iterdir()) == firmware
 
     save(tests)
     assert prepared(c)["state"] == "ready" and len(list(index.iterdir())) == 2
     save("")
-    assert (prepared(c)["state"], view(c)["tester_sources"], set(index.iterdir())) == ("ready", None, firmware)
+    assert (prepared(c)["state"], view(c)["tester_sources"], set(index.iterdir())) == (
+        "ready",
+        None,
+        firmware,
+    )
     save(tests)
     prepared(c)
     c.delete(f"/api/projects/{c.project}")
@@ -272,7 +296,12 @@ def test_uploads(tmp_path):
     file = upload(c, "tester", "..\\..\\UfsTester", b"#!/bin/sh").json()
     assert file["name"] == "UfsTester"
     assert upload(c, "tester", "copy", b"#!/bin/sh").json()["id"] == file["id"]  # Same content, same entry.
-    for kind, name, data in (("axf", "a.axf", b"text"), ("driver", "a.ko", b"text"), ("tester", "a", b""), ("tester", "..", b"x")):
+    for kind, name, data in (
+        ("axf", "a.axf", b"text"),
+        ("driver", "a.ko", b"text"),
+        ("tester", "a", b""),
+        ("tester", "..", b"x"),
+    ):
         assert upload(c, kind, name, data, image="F").status_code == 422, (kind, name)
     stored = [p.name for p in (tmp_path / "files").rglob("*") if p.is_file()]
     assert stored == ["UfsTester"]
@@ -289,7 +318,12 @@ def test_a_run_keeps_what_it_used(tmp_path):
     save_settings(c, export_format="json")
     body = wait_for(c, start(c, command="x", tester=tester["id"]).json()["id"])
     used = body["run"]["inputs"]
-    assert (used["project"], used["axf"], used["tester"], used["export_format"]) == ("RC01", "FCore.axf", "UfsTester", "json")
+    assert (used["project"], used["axf"], used["tester"], used["export_format"]) == (
+        "RC01",
+        "FCore.axf",
+        "UfsTester",
+        "json",
+    )
     assert used["hashes"]["tester"] == tester["sha256"] and len(used["hashes"]["axf"]) == 64
     assert any("EXPORT.JSON" in e["text"] for e in body["events"])
 
@@ -318,7 +352,9 @@ def test_older_data_becomes_projects(tmp_path):
         store = Store(tmp_path / "harness.db")
         new, old = store.projects()
         assert [(p["id"], p["name"], sorted(p["files"]), p["settings"]) for p in (old, new)] == [
-            (2, "RC01", [2, 3], {"timeout_minutes": 7}), (5, "RC02", [2, 3], {"timeout_minutes": 7})]
+            (2, "RC01", [2, 3], {"timeout_minutes": 7}),
+            (5, "RC02", [2, 3], {"timeout_minutes": 7}),
+        ]
         assert (old["inputs"], new["inputs"]) == ({}, {"command": "last", "core": "M", "driver": 2})
         assert [r["project_id"] for r in store.runs()] == [None, 5]
         assert (store.coverage_ids(2), store.coverage_ids(5)) == ([1], [2, 3])
@@ -329,16 +365,31 @@ def test_older_data_becomes_projects(tmp_path):
 
 @pytest.mark.parametrize("headers", [{"Origin": "https://evil.example"}, {"Host": "evil.example"}])
 def test_other_sites_cannot_use_the_server(tmp_path, headers):
-    assert client(tmp_path).post("/api/projects", json={"name": "x", "source_root": ""}, headers=headers).status_code == 403
+    assert (
+        client(tmp_path)
+        .post("/api/projects", json={"name": "x", "source_root": ""}, headers=headers)
+        .status_code
+        == 403
+    )
 
 
 def test_the_chosen_adb_device_is_checked(tmp_path, monkeypatch):
-    listing = {"devices": [{"serial": "A1", "model": "", "problem": ""}, {"serial": "B2", "model": "", "problem": "offline"}], "problem": ""}
+    listing = {
+        "devices": [
+            {"serial": "A1", "model": "", "problem": ""},
+            {"serial": "B2", "model": "", "problem": "offline"},
+        ],
+        "problem": "",
+    }
     monkeypatch.setattr(adb, "devices", lambda: listing)
     c = client(tmp_path)
 
     def problem(serial):
-        return [p["text"] for p in c.post(f"/api/projects/{c.project}/check", json={"device": serial}).json() if p["field"] == "device"]
+        return [
+            p["text"]
+            for p in c.post(f"/api/projects/{c.project}/check", json={"device": serial}).json()
+            if p["field"] == "device"
+        ]
 
     assert problem("C3") == []  # Nobody has asked ADB yet.
     assert c.get("/api/devices").json() == listing
@@ -360,21 +411,39 @@ def test_cmm_scripts_are_checked_per_core(tmp_path):
     for core, path in (("F", script), ("M", tmp_path / "gone.cmm"), ("H0", FIXTURES / "sample_FCore.axf")):
         cores[core]["cmm"] = str(path)
     save_settings(c, cores=cores)
-    assert view(c)["cmm_problems"] == {"F": "", "M": "CMM script not found", "H0": "This is not a .cmm file", "H1": "Add the CMM script"}
-    assert "trace32" in [p["field"] for p in c.post(f"/api/projects/{c.project}/check", json={"core": "M"}).json()]
+    assert view(c)["cmm_problems"] == {
+        "F": "",
+        "M": "CMM script not found",
+        "H0": "This is not a .cmm file",
+        "H1": "Add the CMM script",
+    }
+    assert "trace32" in [
+        p["field"] for p in c.post(f"/api/projects/{c.project}/check", json={"core": "M"}).json()
+    ]
     assert wait_for(c, start(c, command="x", core="F").json()["id"])["run"]["inputs"]["cmm"] == str(script)
 
 
 def test_ui_shows_every_step_and_every_part():
     """The UI maps each step to the parts at work. New steps and parts must be added there too."""
-    source = (Path(__file__).parents[1] / "ui/src/harness.ts").read_text()
+    source = (Path(__file__).parents[1] / "ui/src/lib/harness.ts").read_text()
     split = source.index("export const STEPS")
     parts = set(re.findall(r"^  (\w+): \{ title:", source[:split], re.M))
-    working = {step: set(re.findall(r"\w+", names)) for step, names in re.findall(r"^  (\w+): \{ parts: \[(.*?)\]", source[split:], re.M)}
+    working = {
+        step: set(re.findall(r"\w+", names))
+        for step, names in re.findall(r"^  (\w+): \{ parts: \[(.*?)\]", source[split:], re.M)
+    }
     assert list(working) == [s.id for s in STEPS]
     assert set().union(*working.values()) == parts - {"writer"}
     for export_format in ("xml", "json"):
         seen = set()
         inputs = {"core": "F", "command": "x", "export_format": export_format}
-        make_demo(1e6)(Run(1, inputs, {}, lambda _run, step, _kind, node, _text: seen.add((step, node))))
+        make_demo(1e6)(
+            Run(1, inputs, {}, lambda _run, step, _kind, node, _text, seen=seen: seen.add((step, node)))
+        )
         assert [x for x in seen if x[1] and x[1] not in working[x[0]]] == []
+
+
+def test_a_second_harness_does_not_get_the_port():
+    with listen(0) as first:
+        with pytest.raises(SystemExit, match="is in use"):
+            listen(first.getsockname()[1])

@@ -36,7 +36,13 @@ def _join(*parts: str) -> str:
     """Join path parts from any host into one normalised path with forward slashes."""
     path = ""
     for part in (p.replace("\\", "/") for p in parts if p):
-        path = part if part.startswith("/") or re.match(r"[A-Za-z]:", part) else f"{path}/{part}" if path else part
+        path = (
+            part
+            if part.startswith("/") or re.match(r"[A-Za-z]:", part)
+            else f"{path}/{part}"
+            if path
+            else part
+        )
     out: list[str] = []
     for piece in path.split("/"):
         if piece == ".." and out and out[-1] not in ("", ".."):

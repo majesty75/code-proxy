@@ -5,3 +5,11 @@ waits, and reporting the error with its command, file and line.
   t32mcp, https://gitlab.com/lauterbach/t32mcp, commit 856f4611900a9306df70dbd863614a823f0ba3b5
   Copyright 2026 Lauterbach GmbH
   Licensed under the Apache License, Version 2.0. The text is in LICENSES/Apache-2.0.txt.
+
+The built web interface in src/harness/web contains these parts. Their license texts are in
+ui/public/licenses, and in web/licenses of the built package.
+
+  React, React DOM and Scheduler, MIT License
+  Lucide icons (lucide-react), ISC License
+  Geist font, SIL Open Font License 1.1
+  JetBrains Mono font, SIL Open Font License 1.1
