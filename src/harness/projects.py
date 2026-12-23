@@ -1,0 +1,297 @@
+"""Projects: one product with its source folder, AXF files, drivers, testers and settings.
+
+Uploaded files are copied, so a project never changes when the original is rebuilt.
+The source folder stays where it is and is only read.
+"""
+
+import hashlib
+import logging
+import re
+import shutil
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from . import axf, sources
+from .hub import Hub
+from .store import Store
+
+log = logging.getLogger(__name__)
+
+IMAGES = ("H", "F", "M")
+ELF_MAGIC = b"\x7fELF"
+
+
+class ProjectError(Exception):
+    """The message is shown to the user."""
+
+
+class Upload:
+    """A file that is being received."""
+
+    def __init__(self, folder: Path, kind: str, name: str):
+        self.kind = kind
+        self.name = re.split(r"[\\/]", name)[-1].strip()
+        if not self.name.strip(".") or re.search(r'[<>:"|?*\x00-\x1f]', self.name):
+            raise ProjectError("This file name cannot be used")
+        folder.mkdir(parents=True, exist_ok=True)
+        self.path = folder / f"upload-{time.time_ns()}.part"
+        self.size, self._hash, self._out = 0, hashlib.sha256(), self.path.open("wb")
+
+    def write(self, data: bytes) -> None:
+        if not self.size and data and self.kind in ("axf", "driver") and not data.startswith(ELF_MAGIC):
+            raise ProjectError(f"{self.name} is not {'an AXF' if self.kind == 'axf' else 'a kernel module'} file")
+        self._out.write(data)
+        self._hash.update(data)
+        self.size += len(data)
+
+    def close(self) -> str:
+        self._out.close()
+        return self._hash.hexdigest()
+
+
+class Projects:
+    def __init__(self, store: Store, hub: Hub, folder: Path):
+        self._store, self._hub, self._folder = store, hub, folder
+        self._pool = ThreadPoolExecutor(1, "prepare")  # Large AXF files use a lot of memory, so one at a time.
+        self._lock = threading.RLock()
+        self._waiting: dict[int, int] = {}  # Unfinished preparations per project.
+        self._progress: dict[int, str] = {}
+        for project in store.projects():
+            files = map(store.file, project["axfs"].values())
+            if not project["prepared"] or any(f and store.axf(f["sha256"]) is None for f in files):
+                self._queue(project["id"])
+
+    # Files
+
+    def path(self, file: dict) -> Path:
+        return self._folder / "files" / f"{file['kind']}-{file['sha256'][:16]}" / file["name"]
+
+    def upload(self, kind: str, name: str) -> Upload:
+        return Upload(self._folder / "files", kind, name)
+
+    def finish(self, upload: Upload, project_id: int, image: str | None) -> dict:
+        """Adds the file to the project. image: for an AXF, the image that it is."""
+        sha = upload.close()
+        if not upload.size:
+            raise ProjectError(f"{upload.name} is empty")
+        with self._lock:
+            project = self._store.project(project_id)
+            if not project:
+                raise ProjectError("This project was removed")
+            if project["axfs"].get(image):
+                raise ProjectError(f"Remove the current {image} AXF first")
+            file = self._store.file_by_hash(upload.kind, sha)
+            if file:
+                upload.path.unlink()
+            else:
+                target = self.path({"kind": upload.kind, "sha256": sha, "name": upload.name})
+                target.parent.mkdir(exist_ok=True)
+                upload.path.replace(target)
+                file = self._store.add_file(upload.kind, upload.name, upload.size, sha)
+            if upload.kind == "axf":
+                self._store.change_project(project_id, axfs=project["axfs"] | {image: file["id"]})
+                self._queue(project_id)
+            elif file["id"] not in project["files"]:
+                self._store.change_project(project_id, files=[*project["files"], file["id"]])
+        self.changed()
+        return file
+
+    def cancel(self, upload: Upload) -> None:
+        upload.close()
+        upload.path.unlink(missing_ok=True)
+
+    def rename_file(self, file_id: int, label: str) -> None:
+        self._store.rename_file(file_id, label.strip() or self._store.file(file_id)["name"])
+        self.changed()
+
+    def remove_file(self, project_id: int, file_id: int) -> None:
+        with self._lock:
+            project = self._store.project(project_id)
+            if not project:
+                return
+            self._store.change_project(
+                project_id, files=[f for f in project["files"] if f != file_id],
+                axfs={image: f for image, f in project["axfs"].items() if f != file_id})
+            self._drop_file(file_id)
+            if file_id in project["axfs"].values():
+                self._queue(project_id)  # What was wrong with this AXF no longer matters.
+        self.changed()
+
+    def _drop_file(self, file_id: int) -> None:
+        """Deletes the copy when no project uses it any more."""
+        file = self._store.file(file_id)
+        if file and not any(file_id in (*p["files"], *p["axfs"].values()) for p in self._store.projects()):
+            self._store.remove_file(file_id)
+            shutil.rmtree(self.path(file).parent, ignore_errors=True)
+
+    # Projects
+
+    @staticmethod
+    def _check(name: str, source_root: str) -> str:
+        if not name.strip():
+            raise ProjectError("Give the project a name")
+        if not source_root or not Path(source_root).is_dir():
+            raise ProjectError("The source folder does not exist")
+        return name.strip()
+
+    def add(self, name: str, source_root: str, settings: dict) -> int:
+        project_id = self._store.add_project(self._check(name, source_root), source_root, settings)
+        self._queue(project_id)
+        return project_id
+
+    def change(self, project_id: int, name: str, source_root: str) -> None:
+        old = self._store.project(project_id)
+        self._store.change_project(project_id, name=self._check(name, source_root), source_root=source_root)
+        if old["source_root"] != source_root:
+            self._queue(project_id)
+        self.changed()
+
+    def remove(self, project_id: int) -> None:
+        with self._lock:
+            old = self._store.project(project_id)
+            self._store.remove_project(project_id)
+            for file_id in (*old["files"], *old["axfs"].values()):
+                self._drop_file(file_id)
+        self._drop_index(old["prepared"].get("index"))
+        self.changed()
+
+    def index_path(self, project_id: int) -> Path | None:
+        project = self._store.project(project_id)
+        index = project and project["prepared"].get("index")
+        return self._folder / "index" / index if index else None
+
+    def view(self) -> list[dict]:
+        files = {f["id"]: f for f in self._store.files()}
+        found = []
+        for item in self._store.projects():
+            prepared, axfs = item["prepared"], {}
+            for image in IMAGES:
+                if file := files.get(item["axfs"].get(image)):
+                    stats = self._store.axf(file["sha256"])
+                    axfs[image] = file | {"stats": stats and {k: v for k, v in stats.items() if k != "sources"}}
+            found.append({
+                "id": item["id"], "name": item["name"], "source_root": item["source_root"], "axfs": axfs,
+                "files": [files[f] for f in reversed(item["files"]) if f in files],
+                "state": "preparing" if item["id"] in self._waiting else "failed" if prepared.get("problem") else "ready",
+                "progress": self._progress.get(item["id"], ""),
+                "problem": prepared.get("problem", ""), "sources": prepared.get("sources"),
+                "matches": prepared.get("matches", {}), "prepared_at": prepared.get("at"),
+            })
+        return found
+
+    # Preparing: index the source, read the AXF files, then compare the two.
+
+    def changed(self) -> None:
+        self._hub.send({"type": "projects"})
+
+    def _say(self, project_id: int, text: str) -> None:
+        self._progress[project_id] = text
+        self.changed()
+
+    def _queue(self, project_id: int, again: bool = False) -> None:
+        with self._lock:
+            self._waiting[project_id] = self._waiting.get(project_id, 0) + 1
+            if self._waiting[project_id] == 1:
+                self._progress[project_id] = "Waiting"
+        self.changed()
+        self._pool.submit(self._prepare, project_id, again)
+
+    def prepare_again(self, project_id: int) -> None:
+        """After the source code has changed."""
+        self._queue(project_id, again=True)
+
+    def _drop_index(self, index: str | None) -> None:
+        if index:
+            try:
+                (self._folder / "index" / index).unlink(missing_ok=True)
+            except OSError:  # Windows: a search still has it open.
+                log.warning("Old source index %s could not be removed", index)
+
+    def _prepare(self, project_id: int, again: bool) -> None:
+        problems = []
+        # The AXF files are read even when the source is unusable, because coverage only needs them.
+        for work in (lambda: self._index(project_id, again), lambda: self._match(project_id)):
+            try:
+                work()
+            except (axf.AxfError, OSError) as e:
+                problems.append(str(e))
+            except Exception as e:
+                log.exception("Preparing project %s failed", project_id)
+                problems.append(f"Unexpected error: {e}")
+        with self._lock:
+            self._save(project_id, problem=". ".join(problems), at=time.time())
+            self._waiting[project_id] -= 1
+            if not self._waiting[project_id]:
+                del self._waiting[project_id]
+                self._progress.pop(project_id, None)
+        self.changed()
+
+    def _save(self, project_id: int, **values) -> None:
+        project = self._store.project(project_id)
+        if project:
+            self._store.change_project(project_id, prepared=project["prepared"] | values)
+
+    def _index(self, project_id: int, again: bool) -> None:
+        """A new AXF does not change the source, so the index is kept then."""
+        project = self._store.project(project_id)
+        if not project:
+            return
+        root, old = project["source_root"], project["prepared"]
+        if not again and old.get("index") and old.get("root", root) == root:
+            return
+        last = 0.0
+
+        def progress(done: int, total: int) -> None:
+            nonlocal last
+            if time.monotonic() - last > 0.5:
+                last = time.monotonic()
+                self._say(project_id, f"Indexing source: {done:,} of {total:,} files")
+
+        self._say(project_id, "Indexing source")
+        index = f"{project_id}-{time.time_ns()}.db"
+        try:
+            found = sources.build(Path(root), self._folder / "index" / index, progress)
+            if not found["files"]:
+                raise OSError("The source folder contains no C or C++ files")
+        except BaseException:
+            self._drop_index(index)
+            if old.get("root", root) != root:  # The old index is of another folder.
+                self._save(project_id, index=None, sources=None, matches={}, root=root)
+                self._drop_index(old.get("index"))
+            raise
+        with self._lock:
+            now = self._store.project(project_id)
+            if not now or now["source_root"] != root:
+                self._drop_index(index)  # Changed meanwhile. A newer job is waiting.
+                return
+            found["skipped"] = found["skipped"][:20]
+            self._save(project_id, index=index, sources=found, root=root)
+        self._drop_index(old.get("index"))
+
+    def _match(self, project_id: int) -> None:
+        project = self._store.project(project_id)
+        if not project or not project["axfs"]:
+            return
+        self._say(project_id, "Comparing source with the AXF files")
+        names, matches, problems = axf.index_sources(Path(project["source_root"])), {}, []
+        for image, file_id in project["axfs"].items():
+            file = self._store.file(file_id)
+            if not file:  # Removed meanwhile.
+                continue
+            stats = self._store.axf(file["sha256"])
+            if stats is None:
+                self._say(project_id, f"Reading symbols and lines of the {image} AXF")
+                try:
+                    stats = axf.analyse(self.path(file))
+                except (axf.AxfError, OSError) as e:
+                    problems.append(f"{image} AXF: {e}")
+                    continue
+                self._store.save_axf(file["sha256"], stats)
+            match = axf.match_sources(stats["sources"], names)
+            matches[image] = {"total": match["total"], "found": match["found"],
+                              "missing": match["missing"][:20], "ambiguous": match["ambiguous"][:20]}
+        self._save(project_id, matches=matches)
+        if problems:
+            raise axf.AxfError(". ".join(problems))

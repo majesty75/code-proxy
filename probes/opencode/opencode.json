@@ -1,0 +1,26 @@
+{
+  "mcp": {
+    "servers": {
+      "probe": {
+        "type": "local",
+        "command": ["uv", "run", "--no-project", "--with", "mcp<2", "python", "probe_mcp.py"],
+        "codemode": false
+      }
+    }
+  },
+  "permissions": [
+    { "action": "*", "resource": "*", "effect": "deny" }
+  ],
+  "agents": {
+    "probe": {
+      "description": "Headless probe agent for the harness runner checks",
+      "mode": "primary",
+      "steps": 15,
+      "system": "You are a firmware coverage triage agent running without a human. Use only the tools you are given. Every claim needs a file and line from a tool result. Never invent files, lines or symbols. When asked to record a finding, call record_finding. If it rejects your answer, read the errors, fix the answer and call it again.",
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "deny" },
+        { "action": "probe_*", "resource": "*", "effect": "allow" }
+      ]
+    }
+  }
+}

@@ -1,0 +1,27 @@
+/* Colours of the OpenCode desktop app, light. */
+:root {
+  color-scheme: light;
+  --bg: #f8f8f8;
+  --raised: #f3f3f3;
+  --hover: #ededed;
+  --panel: #ffffff;
+  --border: #dbdbdb;
+  --border-weak: #e8e8e8;
+  --text: #171717;
+  --text-soft: #6f6f6f;
+  --blue: #034cff;
+  --blue-weak: #f0f5ff;
+  --green: #198b43;
+  --green-weak: #f0faf3;
+  --red: #b82d35;
+  --red-weak: #fff5f5;
+  --orange: #a84b14;
+  --orange-weak: #fff6ef;
+  /* Line states. Always shown with their name or count. */
+  --hit: #198b43;
+  --partial: #e0a21a;
+  --missed: #b82d35;
+  --unknown: #a3a3a3;
+  --font: 'Inter Variable', system-ui, sans-serif;
+  --mono: 'IBM Plex Mono', Consolas, monospace;
+}

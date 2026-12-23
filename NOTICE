@@ -1,0 +1,7 @@
+src/harness/trace32.py contains logic from t32mcp, translated from Rust to Python and changed:
+waiting for a PRACTICE script to end, telling a script that stopped at an error from one that
+waits, and reporting the error with its command, file and line.
+
+  t32mcp, https://gitlab.com/lauterbach/t32mcp, commit 856f4611900a9306df70dbd863614a823f0ba3b5
+  Copyright 2026 Lauterbach GmbH
+  Licensed under the Apache License, Version 2.0. The text is in LICENSES/Apache-2.0.txt.
