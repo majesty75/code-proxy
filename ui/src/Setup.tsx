@@ -1,5 +1,5 @@
 import { useEffect, useState, type ChangeEvent, type ReactNode } from 'react'
-import { api, CORES, upload, type Core, type Hit, type Image, type Kind, type Project, type Settings, type StoredFile } from './api'
+import { api, CORES, upload, type Core, type Hit, type Image, type Indexed, type Kind, type Project, type Settings, type StoredFile } from './api'
 import { Icon } from './Icon'
 import { PathInput } from './PathInput'
 import { coreLacks, SECTIONS, setupLacks, type Section } from './project'
@@ -54,7 +54,7 @@ export function Setup({ project, first, canPick, runs, onSettings, onNewRun, onR
           <button key={s.id} title={lacks[s.id] || 'Complete'} onClick={() => scrollTo(s.id)}><Mark n={i + 1} done={!lacks[s.id]} /> {s.title}</button>
         ))}
       </nav>
-      {part('source', '', <><Source project={project} canPick={canPick} />{project.sources && <SourceSearch projectId={project.id} />}</>)}
+      {part('source', '', <><Source project={project} canPick={canPick} />{(project.sources || project.tester_sources) && <SourceSearch project={project} />}</>)}
       {part('axf', 'Add the AXF of every core you want to record. The harness keeps its own copy.', <Axfs project={project} />)}
       {part('trace32', <>Each core has its own script and its own TRACE32. The launch command must turn on the Remote API on the port next to it, with <code>--t32-api-rcl=TCP:port</code> or in its config file. Use full paths. Every open TRACE32 is closed when a run starts.</>,
         <Cores project={project} canPick={canPick} onChange={onSettings} />)}
@@ -141,20 +141,22 @@ function Files({ project, kind, title, hint }: { project: Project; kind: Kind; t
 function Source({ project: p, canPick }: { project: Project; canPick: boolean }) {
   const [name, setName] = useState(p.name)
   const [root, setRoot] = useState(p.source_root)
+  const [tester, setTester] = useState(p.tester_root)
   const [error, setError] = useState('')
   const send = (method: string, path: string, body?: unknown) => api(method, path, body).then(() => setError(''), (e: Error) => setError(e.message))
-  const changed = name.trim() !== p.name || root !== p.source_root
+  const changed = name.trim() !== p.name || root !== p.source_root || tester !== p.tester_root
   return (
-    <form className="card form" onSubmit={(e) => { e.preventDefault(); send('PUT', `projects/${p.id}`, { name, source_root: root }) }}>
+    <form className="card form" onSubmit={(e) => { e.preventDefault(); send('PUT', `projects/${p.id}`, { name, source_root: root, tester_root: tester }) }}>
       <label className="field">
         <span>Project name</span>
         <input value={name} onChange={(e) => setName(e.target.value)} />
       </label>
       <PathInput label="Source code root folder. It stays in place and is only read" canPick={canPick} value={root} placeholder="C:\release\01_SRC" onChange={setRoot} />
+      <PathInput label="UfsTester source folder, optional. It shows which tests exist when gaps are explained. Also only read" canPick={canPick} value={tester} placeholder="C:\release\UfsTester" onChange={setTester} />
       {changed && (
         <div className="row">
           <button className="primary">Save</button>
-          <button type="button" className="plain" onClick={() => { setName(p.name); setRoot(p.source_root) }}>Undo</button>
+          <button type="button" className="plain" onClick={() => { setName(p.name); setRoot(p.source_root); setTester(p.tester_root) }}>Undo</button>
         </div>
       )}
       {error && <p className="problem" role="alert">{error}</p>}
@@ -162,14 +164,24 @@ function Source({ project: p, canPick }: { project: Project; canPick: boolean })
         {p.state === 'preparing' && <><i className="spinner" /> {p.progress}</>}
         {p.state === 'failed' && <><i className="dot failed" /> {p.problem}</>}
         {p.state === 'ready' && p.sources && (
-          <><i className="dot done" /> Source files: {count(p.sources.files)}, functions: {count(p.sources.functions)}, indexed {day(p.prepared_at!)}
-            {p.sources.skipped.length > 0 && <span title={p.sources.skipped.join('\n')}>. {p.sources.skipped.length === 20 ? '20 or more' : p.sources.skipped.length} files skipped</span>}</>
+          <>
+            <i className="dot done" /> <InIndex what="Source" found={p.sources} />
+            {p.tester_sources && <><i className="dot done" /> <InIndex what="UfsTester" found={p.tester_sources} /></>}
+            <span>Indexed {day(p.prepared_at!)}</span>
+          </>
         )}
         {p.state !== 'preparing' && <button type="button" className="link" title="Use after the source code has changed" onClick={() => send('POST', `projects/${p.id}/prepare`)}>Index again</button>}
       </div>
     </form>
   )
 }
+
+const InIndex = ({ what, found }: { what: string; found: Indexed }) => (
+  <span title={found.skipped.join('\n')}>
+    {what} files: {count(found.files)}, functions: {count(found.functions)}
+    {found.skipped.length > 0 && `, ${found.skipped.length === 20 ? '20 or more' : found.skipped.length} files skipped`}
+  </span>
+)
 
 function Axfs({ project: f }: { project: Project }) {
   const [error, setError] = useState('')
@@ -225,16 +237,25 @@ function Axfs({ project: f }: { project: Project }) {
   )
 }
 
-function SourceSearch({ projectId }: { projectId: number }) {
+function SourceSearch({ project }: { project: Project }) {
+  const [picked, setPicked] = useState<'firmware' | 'tester'>('firmware')
+  const both = project.sources && project.tester_sources
+  const code = both ? picked : project.sources ? 'firmware' : 'tester'
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<Hit[] | null>(null)
   const [error, setError] = useState('')
   const search = () =>
-    api<Hit[]>('GET', `projects/${projectId}/search?${new URLSearchParams({ q: query, limit: '6' })}`)
+    api<Hit[]>('GET', `projects/${project.id}/search?${new URLSearchParams({ q: query, limit: '6', code })}`)
       .then((found) => { setHits(found); setError('') }, (e: Error) => setError(e.message))
   return (
     <div className="source-search">
       <form className="path" onSubmit={(e) => { e.preventDefault(); search() }}>
+        {both && (
+          <select aria-label="Where to search" value={code} onChange={(e) => { setPicked(e.target.value as typeof picked); setHits(null) }}>
+            <option value="firmware">Source code</option>
+            <option value="tester">UfsTester</option>
+          </select>
+        )}
         <input aria-label="Search the source" value={query} placeholder="Try the search the triage agent uses, for example: unmap region" onChange={(e) => setQuery(e.target.value)} />
         <button className="plain" disabled={!query.trim()}>Search</button>
       </form>

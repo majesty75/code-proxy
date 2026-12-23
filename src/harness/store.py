@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS projects (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
   source_root TEXT NOT NULL,
+  tester_root TEXT NOT NULL DEFAULT '',
   axfs TEXT NOT NULL DEFAULT '{}',
   files TEXT NOT NULL DEFAULT '[]',
   settings TEXT NOT NULL DEFAULT '{}',
@@ -105,6 +106,7 @@ class Store:
                 self._db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
 
         add_column("runs", "result", "TEXT NOT NULL DEFAULT '{}'")
+        add_column("projects", "tester_root", "TEXT NOT NULL DEFAULT ''")
         add_column("runs", "project_id", "INTEGER REFERENCES projects(id)")
         add_column("coverage_runs", "project_id", "INTEGER REFERENCES projects(id)")
         if not self._all("SELECT 1 FROM sqlite_master WHERE name='firmware'"):

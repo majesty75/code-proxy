@@ -68,6 +68,7 @@ class Label(BaseModel):
 class Project(BaseModel):
     name: str
     source_root: str
+    tester_root: str = ""  # Source of the tester, optional.
 
 
 class PickRequest(BaseModel):
@@ -238,7 +239,7 @@ def create_app(data: Path, pipeline=None, window=None) -> FastAPI:
     @app.put("/api/projects/{project_id}")
     def change_project(project_id: int, new: Project):
         project_or_404(project_id)
-        projects.change(project_id, new.name, new.source_root)
+        projects.change(project_id, new.name, new.source_root, new.tester_root)
 
     @app.delete("/api/projects/{project_id}")
     def remove_project(project_id: int):
@@ -302,11 +303,11 @@ def create_app(data: Path, pipeline=None, window=None) -> FastAPI:
         projects.remove_file(project_id, file_id)
 
     @app.get("/api/projects/{project_id}/search")
-    def search(project_id: int, q: str, limit: int = Query(10, ge=1, le=50)):
-        """Also the triage agent's search_source tool."""
-        index = projects.index_path(project_id)
+    def search(project_id: int, q: str, limit: int = Query(10, ge=1, le=50), code: Literal["firmware", "tester"] = "firmware"):
+        """Also the triage agent's search_source and search_tests tools."""
+        index = projects.index_path(project_id, "tester_" if code == "tester" else "")
         if not index:
-            raise HTTPException(409, "The source of this project is not indexed yet")
+            raise HTTPException(409, f"The {'UfsTester source' if code == 'tester' else 'source'} of this project is not indexed yet")
         return sources.search(index, q, limit)
 
     def axf_of(project_id: int, image: str) -> dict | None:

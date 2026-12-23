@@ -74,14 +74,14 @@ All LSP-based options run clangd underneath, so their answers are the same for t
 
 | Triage tool | Provided by |
 |---|---|
-| `search_source` | **Built:** the harness's function-level word search in SQLite (PLAN.md "Preparing a firmware entry") |
+| `search_source` | **Built:** the harness's function-level word search in SQLite (PLAN.md "Preparing a project") |
 | `lookup_symbol` | clangd `find_symbol` / `find_declaration` |
 | `get_source_span` | Harness API, reading the read-only source copy |
 | `get_callers` (direct) | clangd references |
 | `get_dispatch_targets` (partly) | clangd references to a handler. `&Handler` in a table initializer counts as a reference |
 | `search_tests` | text search on the tester project |
 | `get_region`, `get_nearest_hit`, `find_tests_hitting`, `record_finding` | Our coverage MCP server |
-| `get_active_config`, `get_ipc_routes`, `find_state_writers` | Word search first. Custom tools only if triage needs them. Active macros, callers and dispatch tables are step 5 of PLAN.md's build order |
+| `get_active_config`, `get_ipc_routes`, `find_state_writers` | Word search first. Custom tools only if triage needs them. Active macros, callers and dispatch tables are step F of "Adding the agents" in PLAN.md |
 
 ### clangd limits on this firmware
 

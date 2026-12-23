@@ -15,6 +15,7 @@ Everything belongs to a project. A project is one product, with its own test run
 | Input | Description | Where it is set |
 |---|---|---|
 | Source folder | Root folder of the source code that the AXF files were built from | Project |
+| UfsTester source folder | Optional. Root folder of the tester's source code. It tells the triage agent which tests exist | Project |
 | AXF files | The final AXF files for H, F and M | Project |
 | CMM scripts | One TRACE32 script per core | Project |
 | TRACE32 launch command | Command line that starts PowerView for a core, run as given | Project, per core |
@@ -253,7 +254,7 @@ Run it with `uv run harness`, or with `uv run harness --demo` for simulated runs
    - An open function shows its source with the gap next to each line, such as "Never ran", "Ran partly: 4 of 12 bytes" or "Branch was never taken". This is the branch in the machine code, which the compiler may have turned around.
    - Import of an XML export for a core. The user says whether the recording was complete and free of errors. The list of imports shows how many new lines each one added.
 6. **Project setup** — One page in the order in which a project is set up. Each part shows whether it is complete:
-   1. **Source code:** name, source folder, state of the index, search.
+   1. **Source code:** name, source folder, optional UfsTester source folder, state of the index, search in either.
    2. **AXF files:** one slot each for H, F and M, with their statistics.
    3. **CMM scripts and TRACE32:** script, launch command and port per core.
    4. **Drivers and testers:** upload, label, remove.
@@ -271,7 +272,7 @@ This runs in the background when the source folder or an AXF file changes, and o
 
 1. **AXF:** code and data size, functions, lines with code, overlays, compiler and source file list.
 2. **Source:** every C, C++ and assembly file is split into functions, plus blocks for the code between them. Each piece keeps its file and line numbers.
-3. **Search index:** a ranked word search in SQLite. Names are also split into their parts, so "unmap region" finds `MTM_UnmapRegion`. The triage agent uses it as `search_source`, and the user can try it on the same page.
+3. **Search index:** a ranked word search in SQLite. Names are also split into their parts, so "unmap region" finds `MTM_UnmapRegion`. The UfsTester source gets its own index, so a search never mixes tests with firmware. The triage agent uses it as `search_source`, and the user can try it on the same page.
 4. **Match:** how many source files named in each AXF exist in the source folder. A low number means the wrong source was chosen.
 
 This is the retrieval part of RAG without embeddings. It needs no model, stays on the PC and finds exact names, which matter most in firmware. Embeddings can be added next to it if the in-house API offers them and the triage check shows that word search misses code.
@@ -313,6 +314,71 @@ The in-house LLM works with OpenCode, so the agents run in it instead of in a lo
 - The agents' tools, such as `get_run` or `get_source_span`, call the harness's local API.
 - **The source folder is read only.** The agents may read and search inside it. Editing, shell commands and every other folder are denied in OpenCode's permission settings. Those settings are not an operating system lock, so the lab PC should also use a Windows account without write access, or a read-only copy of the source.
 - The context limit is 262k tokens. One gap needs far less, so each gap gets its own fresh triage session.
+
+### Adding the agents
+
+How the findings in [docs/agents.md](docs/agents.md) become part of the harness. **Proposed**, not built yet.
+
+**The triage agent is the only part that needs a model at first.** The verdict of a run, the merging and the list of gaps are fixed rules, and the first two are already code. So the orchestrator and coverage parts of the harness start as plain code. Their skills stay as the description of those rules, until a decision comes up that rules cannot make.
+
+**Code answers the first two triage questions.** The skill asks whether a line was built, whether it could be seen, and why it was missed. The export only lists lines with code in the AXF, so a missed line was built. A line only counts as missed when every core in view has a complete recording. The agent gets both answers with the gap and only has to find the cause. Unknown lines never go to the agent.
+
+**Triage is its own job, not a step of a recording.** It works on the merged coverage of a project, needs no board, and can run while another test is recorded. The user starts it on the Coverage page, for one function or for the first 20 gaps. Starting it after every run can follow once the labels are trusted.
+
+```text
+Coverage page: Explain gaps
+  -> gaps.py       missed lines of the project, grouped and ranked
+  -> triage.py     one job at a time, one fresh OpenCode session per gap
+       -> opencode run, in an empty folder, everything denied except our tools
+            -> tools.py    MCP server, passes calls on to the local API
+                 -> local API: coverage, source, record_finding
+  -> findings      checked by code, then accepted or sent to review
+  -> Coverage page: cause next to the gap, review list
+```
+
+| Step | What is built | Done when | Needs |
+|---|---|---|---|
+| A. Gaps | Neighbouring missed lines of a function become one gap with a fixed ID. Functions that ran partly come first, because the last line that ran is close by. A branch that only went one way comes later as a second kind of gap | The gap list of a real F export adds up to its missed lines | Nothing |
+| B. Tools | `get_gap`, `get_source_span`, `search_source`, `get_nearest_hit`, `find_runs_hitting` and `record_finding`, as API routes that only see the project and gap of their session | Every tool is tested without a model. A finding with an invented file, line, symbol or run is refused | Nothing |
+| C. Findings and review | Findings table, cause next to the gap, review list with Accept, Change and Reject. A finding is closed by itself when a later recording reaches its lines | An engineer can label gaps by hand on the same page | Nothing |
+| D. OpenCode | One session per gap, time limit, Stop, one retry, `needs_login` when the login has expired. The harness supplies the agent definition and the MCP server | One real gap gets a checked finding on the lab PC | Probe results |
+| E. Triage check | An engineer labels about 30 gaps without seeing the agent's answers. The page compares both | The user decides from the numbers which labels can be trusted | A real F export, an engineer |
+| F. More source tools | Only what step E shows to be missing: callers, dispatch tables, active macros, clangd with `compile_commands.json`, bge-m3 | The same 30 gaps, again | Build flags for clangd |
+
+D is tested here with a stand-in for `opencode`, like the board and TRACE32.
+
+**Rules for the tools**
+
+- The skill names 13 tools. The agent only gets the ones that exist, and its skill lists only those. A tool never returns a guess in place of a missing answer.
+- `get_nearest_hit` first looks inside the function. For a function that never ran, the callers come from the word search and are marked as candidates.
+- `search_tests` searches the UfsTester source folder of the project, which is optional. The folder and its index are **built**. Without them, the agent cannot say that no test sends a command, so these answers go to review.
+- OpenCode runs in an empty folder and has no file access of its own. All source comes through `get_source_span` and `search_source`, which only read below the project's source folder.
+- Every finding stores the model, a hash of the skill and the recordings it was based on. The full session stays in a file next to it.
+
+**Gap categories:** 14, approved. Every uncovered line gets exactly one. They replace the three separate labels in HANDOFF.md.
+
+| Group | Category | Label | Set by |
+|---|---|---|---|
+| A test can fix it | Missing host test | `HOST_TEST_GAP` | Agent |
+| | Needs a device state | `STATE_DEPENDENT` | Agent |
+| | Background work | `BACKGROUND` | Agent |
+| | Test should have reached it | `EXPECTED_NOT_OBSERVED` | Agent |
+| Needs a special setup | Error handling | `ERROR_RECOVERY` | Agent |
+| | Power loss or boot | `POWER_OR_BOOT` | Agent |
+| | Hardware or NAND variant | `DEVICE_VARIANT` | Agent |
+| No test needed | Not in this product | `PRODUCT_EXCLUDED` | Code |
+| | Removed by compiler or linker | `COMPILED_OUT` | Code |
+| | Possibly dead code | `DEAD_CODE_CANDIDATE` | Agent |
+| Can't judge yet | Core not recorded | `CORE_UNMEASURED` | Code |
+| | Overlay unclear | `OVERLAY_UNRESOLVED` | Code |
+| | Trace or line mapping unreliable | `TRACE_UNRELIABLE` | Code |
+| | Unknown | `UNKNOWN` | Agent |
+
+Code that is not in the product or was removed never appears in an export. Those two labels are only for source that someone asks about, and are not part of the first version.
+
+**Order of the cores:** F first. Lines of H0, H1 and M that share addresses with another overlay stay unknown until the overlay test is done, and are not triaged.
+
+**Changes to the UI:** on a run, the Triage phase becomes a link to the gaps of that core. The review list belongs to the project, next to Coverage.
 
 ### What code enforces
 
@@ -370,9 +436,9 @@ The skills state these rules, but the harness must not rely on the model to foll
 2. Recorder with automatic import, tested with a stand-in board and a stand-in TRACE32. **Done.**
 3. Recorder on the lab PC with one short F test. **Next.** See the list below.
 4. Coverage store: XML import, merging, Coverage page. **Done**, and checked by the user against TRACE32 on a real export.
-5. Remaining source tools: active macros, callers, dispatch tables.
-6. Agent loop with the three skills, first on saved runs without the board.
-7. Triage check: compare about 30 gaps with an engineer's answers before trusting the labels.
+5. Gaps, tools for the agent, findings and review: steps A to C of "Adding the agents". No model or board needed.
+6. Triage agent through OpenCode: step D, after the probes on the lab PC.
+7. Triage check: compare about 30 gaps with an engineer's answers before trusting the labels. Step E, then more source tools where it shows a need.
 8. H0 and M, after the overlay test.
 
 ### First test on the lab PC
@@ -391,5 +457,5 @@ Neither the board commands nor the TRACE32 commands have run on real hardware ye
 
 1. **Overlay IDs** — In an XML export of M, are there addresses such as `P:1:` or `P:2:`, or only `P:0:`? Only `P:0:` seen so far. The user tests this separately.
 2. **Virtual memory** — The user's CMM scripts load the AXF files. Still to check on the lab PC: do they use `/PlusVM`? The burst check needs the code in virtual memory.
-3. **Gap labels** — The existing coverage workbook uses 13 gap categories. A replacement set has been proposed and waits for approval. The triage skill keeps its labels until then.
+3. **Gap labels** — Answered: the 14 categories in "Adding the agents" are approved, and the triage skill uses them.
 4. **Embeddings** — Answered: bge-m3 is available. ELF analysis and source search are planned separately.

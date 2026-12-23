@@ -86,10 +86,14 @@ export interface AxfStats {
   compilers: string[]
   source_lines: number
 }
+/** What the index of a source folder holds. */
+export interface Indexed { files: number; functions: number; chunks: number; skipped: string[] }
 export interface Project {
   id: number
   name: string
   source_root: string
+  /** Source of the tester, or empty. */
+  tester_root: string
   axfs: Partial<Record<Image, StoredFile & { stats: AxfStats | null }>>
   /** Drivers and testers, newest first. */
   files: StoredFile[]
@@ -102,7 +106,8 @@ export interface Project {
   progress: string
   problem: string
   prepared_at?: number
-  sources?: { files: number; functions: number; chunks: number; skipped: string[] } | null
+  sources?: Indexed | null
+  tester_sources?: Indexed | null
   matches: Partial<Record<Image, { total: number; found: number; missing: string[]; ambiguous: string[] }>>
 }
 export interface State {

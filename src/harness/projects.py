@@ -1,7 +1,7 @@
 """Projects: one product with its source folder, AXF files, drivers, testers and settings.
 
 Uploaded files are copied, so a project never changes when the original is rebuilt.
-The source folder stays where it is and is only read.
+The source folders stay where they are and are only read.
 """
 
 import hashlib
@@ -11,6 +11,7 @@ import shutil
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 
 from . import axf, sources
@@ -20,6 +21,8 @@ from .store import Store
 log = logging.getLogger(__name__)
 
 IMAGES = ("H", "F", "M")
+# The two source folders of a project: prefix of what is stored about them, column with the folder, name for the user.
+SOURCES = {"": ("source_root", "source"), "tester_": ("tester_root", "UfsTester source")}
 ELF_MAGIC = b"\x7fELF"
 
 
@@ -129,11 +132,13 @@ class Projects:
     # Projects
 
     @staticmethod
-    def _check(name: str, source_root: str) -> str:
+    def _check(name: str, source_root: str, tester_root: str = "") -> str:
         if not name.strip():
             raise ProjectError("Give the project a name")
         if not source_root or not Path(source_root).is_dir():
             raise ProjectError("The source folder does not exist")
+        if tester_root and not Path(tester_root).is_dir():
+            raise ProjectError("The UfsTester source folder does not exist")
         return name.strip()
 
     def add(self, name: str, source_root: str, settings: dict) -> int:
@@ -141,10 +146,11 @@ class Projects:
         self._queue(project_id)
         return project_id
 
-    def change(self, project_id: int, name: str, source_root: str) -> None:
+    def change(self, project_id: int, name: str, source_root: str, tester_root: str) -> None:
         old = self._store.project(project_id)
-        self._store.change_project(project_id, name=self._check(name, source_root), source_root=source_root)
-        if old["source_root"] != source_root:
+        name = self._check(name, source_root, tester_root)
+        self._store.change_project(project_id, name=name, source_root=source_root, tester_root=tester_root)
+        if (old["source_root"], old["tester_root"]) != (source_root, tester_root):
             self._queue(project_id)
         self.changed()
 
@@ -154,12 +160,13 @@ class Projects:
             self._store.remove_project(project_id)
             for file_id in (*old["files"], *old["axfs"].values()):
                 self._drop_file(file_id)
-        self._drop_index(old["prepared"].get("index"))
+        for prefix in SOURCES:
+            self._drop_index(old["prepared"].get(f"{prefix}index"))
         self.changed()
 
-    def index_path(self, project_id: int) -> Path | None:
+    def index_path(self, project_id: int, prefix: str = "") -> Path | None:
         project = self._store.project(project_id)
-        index = project and project["prepared"].get("index")
+        index = project and project["prepared"].get(f"{prefix}index")
         return self._folder / "index" / index if index else None
 
     def view(self) -> list[dict]:
@@ -172,7 +179,8 @@ class Projects:
                     stats = self._store.axf(file["sha256"])
                     axfs[image] = file | {"stats": stats and {k: v for k, v in stats.items() if k != "sources"}}
             found.append({
-                "id": item["id"], "name": item["name"], "source_root": item["source_root"], "axfs": axfs,
+                "id": item["id"], "name": item["name"], "source_root": item["source_root"],
+                "tester_root": item["tester_root"], "tester_sources": prepared.get("tester_sources"), "axfs": axfs,
                 "files": [files[f] for f in reversed(item["files"]) if f in files],
                 "state": "preparing" if item["id"] in self._waiting else "failed" if prepared.get("problem") else "ready",
                 "progress": self._progress.get(item["id"], ""),
@@ -212,7 +220,7 @@ class Projects:
     def _prepare(self, project_id: int, again: bool) -> None:
         problems = []
         # The AXF files are read even when the source is unusable, because coverage only needs them.
-        for work in (lambda: self._index(project_id, again), lambda: self._match(project_id)):
+        for work in (*(partial(self._index, project_id, again, prefix) for prefix in SOURCES), partial(self._match, project_id)):
             try:
                 work()
             except (axf.AxfError, OSError) as e:
@@ -233,13 +241,23 @@ class Projects:
         if project:
             self._store.change_project(project_id, prepared=project["prepared"] | values)
 
-    def _index(self, project_id: int, again: bool) -> None:
+    def _index(self, project_id: int, again: bool, prefix: str) -> None:
         """A new AXF does not change the source, so the index is kept then."""
         project = self._store.project(project_id)
         if not project:
             return
-        root, old = project["source_root"], project["prepared"]
-        if not again and old.get("index") and old.get("root", root) == root:
+        column, what = SOURCES[prefix]
+        root, old = project[column], project["prepared"]
+        old_index, old_root = old.get(f"{prefix}index"), old.get(f"{prefix}root", root)
+        if not again and old_index and old_root == root:
+            return
+
+        def save(index: str | None, found: dict | None) -> None:
+            self._save(project_id, **{f"{prefix}index": index, f"{prefix}sources": found, f"{prefix}root": root})
+
+        if not root:  # The tester source is optional.
+            save(None, None)
+            self._drop_index(old_index)
             return
         last = 0.0
 
@@ -247,28 +265,30 @@ class Projects:
             nonlocal last
             if time.monotonic() - last > 0.5:
                 last = time.monotonic()
-                self._say(project_id, f"Indexing source: {done:,} of {total:,} files")
+                self._say(project_id, f"Indexing {what}: {done:,} of {total:,} files")
 
-        self._say(project_id, "Indexing source")
-        index = f"{project_id}-{time.time_ns()}.db"
+        self._say(project_id, f"Indexing {what}")
+        index = f"{prefix}{project_id}-{time.time_ns()}.db"
         try:
             found = sources.build(Path(root), self._folder / "index" / index, progress)
             if not found["files"]:
-                raise OSError("The source folder contains no C or C++ files")
+                raise OSError(f"The {what} folder contains no C or C++ files")
         except BaseException:
             self._drop_index(index)
-            if old.get("root", root) != root:  # The old index is of another folder.
-                self._save(project_id, index=None, sources=None, matches={}, root=root)
-                self._drop_index(old.get("index"))
+            if old_root != root:  # The old index is of another folder.
+                save(None, None)
+                if not prefix:
+                    self._save(project_id, matches={})
+                self._drop_index(old_index)
             raise
         with self._lock:
             now = self._store.project(project_id)
-            if not now or now["source_root"] != root:
+            if not now or now[column] != root:
                 self._drop_index(index)  # Changed meanwhile. A newer job is waiting.
                 return
             found["skipped"] = found["skipped"][:20]
-            self._save(project_id, index=index, sources=found, root=root)
-        self._drop_index(old.get("index"))
+            save(index, found)
+        self._drop_index(old_index)
 
     def _match(self, project_id: int) -> None:
         project = self._store.project(project_id)

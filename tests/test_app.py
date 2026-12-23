@@ -212,6 +212,48 @@ def test_the_source_is_only_indexed_when_it_changes(tmp_path):
     assert list(index.iterdir()) == [] and c.get(f"/api/projects/{c.project}/search", params={"q": "a"}).status_code == 409
 
 
+def test_the_tester_source_is_optional_and_searched_on_its_own(tmp_path):
+    c = client(tmp_path / "data")
+    tests, index = tmp_path / "tester", tmp_path / "data/index"
+    tests.mkdir()
+    (tests / "purge.cpp").write_text("int tc_purge_all() { return send_purge(); }\n")
+
+    def save(tester_root, source_root=FIXTURES):
+        return c.put(f"/api/projects/{c.project}", json={"name": "RC01", "source_root": str(source_root), "tester_root": str(tester_root)})
+
+    def search(query, code):
+        return c.get(f"/api/projects/{c.project}/search", params={"q": query, "code": code})
+
+    before = prepared(c)
+    firmware = set(index.iterdir())
+    assert (before["tester_root"], before["tester_sources"], before["state"]) == ("", None, "ready")
+    assert search("purge", "tester").status_code == 409
+    assert save(tmp_path / "nowhere").status_code == 422
+
+    assert save(tests).status_code == 200
+    project = prepared(c)
+    assert (project["state"], project["tester_sources"]["functions"], project["sources"]) == ("ready", 1, before["sources"])
+    assert firmware < set(index.iterdir())  # The firmware is not indexed again.
+    assert [h["name"] for h in search("purge", "tester").json()] == ["tc_purge_all"]
+    assert search("purge", "firmware").json() == []
+
+    # A folder without code is reported and does not touch the firmware index.
+    (tmp_path / "empty").mkdir()
+    save(tmp_path / "empty")
+    project = prepared(c)
+    assert "UfsTester source folder contains no" in project["problem"] and project["tester_sources"] is None and project["sources"]
+    assert set(index.iterdir()) == firmware
+
+    save(tests)
+    assert prepared(c)["state"] == "ready" and len(list(index.iterdir())) == 2
+    save("")
+    assert (prepared(c)["state"], view(c)["tester_sources"], set(index.iterdir())) == ("ready", None, firmware)
+    save(tests)
+    prepared(c)
+    c.delete(f"/api/projects/{c.project}")
+    assert list(index.iterdir()) == []
+
+
 def test_a_broken_axf_is_reported_and_the_others_are_read(tmp_path):
     c = client(tmp_path)
     upload(c, "axf", "bad.axf", b"\x7fELF broken", image="H")

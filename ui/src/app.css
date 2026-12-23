@@ -127,7 +127,7 @@ code { font-family: var(--mono); font-size: 0.95em; }
 .unit:hover { border-color: #b5b5b5; }
 .unit-icon { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 9px; color: #4a4a4a; background: var(--raised); }
 .unit-body { flex: 1; min-width: 0; }
-.unit-title { display: block; font-size: 13px; line-height: 18px; font-weight: 500; white-space: nowrap; }
+.unit-title { display: block; font-size: 13px; line-height: 18px; font-weight: 500; }
 .unit-text { font-size: 12px; line-height: 16px; color: var(--text-soft); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .unit-mark { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; display: none; place-items: center; border-radius: 50%; color: #fff; border: 2px solid var(--bg); }
 .unit-mark .svg-icon { stroke-width: 3; }
@@ -172,6 +172,10 @@ code { font-family: var(--mono); font-size: 0.95em; }
 .bend.live em { color: var(--blue); border-color: var(--blue); }
 
 /* A narrow window keeps every part: the icons move above the text or go. */
+@container (max-width: 1060px) {
+  .map { --link: 14px; }
+  .agents .unit:not(:first-child, :last-child) .unit-icon { display: none; }
+}
 @container (max-width: 899px) {
   .map { --gap: 18px; --side: 160px; --link: 14px; --pad: 10px; }
   .bench .unit { flex-direction: column; align-items: flex-start; gap: 6px; }
@@ -179,7 +183,6 @@ code { font-family: var(--mono); font-size: 0.95em; }
   .bench .unit-icon { height: 28px; }
   .bench .chip { grid-template-columns: repeat(4, 22px); }
   .zone:not(.bench) .unit-icon { display: none; }
-  .unit-title { white-space: normal; }
   .agents > div, .links { column-gap: 8px; }
 }
 
@@ -282,6 +285,7 @@ code { font-family: var(--mono); font-size: 0.95em; }
 .card:not(.form) > .problem { padding: 0 16px; }
 .prepare { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
 .prepare.ready { color: inherit; }
+.prepare > span { margin-right: 10px; }
 .prepare.failed { color: var(--red); }
 .row { display: flex; gap: 8px; }
 .row .plain { height: 32px; }
@@ -304,6 +308,7 @@ code { font-family: var(--mono); font-size: 0.95em; }
 .card td:last-child, .card th:last-child { padding-right: 16px; }
 .card td.warn { color: var(--orange); }
 .source-search { font-size: 13px; }
+.source-search select { width: auto; flex: none; }
 .source-search details { margin-top: 8px; }
 .source-search summary { cursor: pointer; overflow-wrap: anywhere; }
 .source-search b { font: 500 12px var(--mono); }
