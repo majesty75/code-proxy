@@ -99,6 +99,7 @@ class Settings(BaseModel):
     timeout_minutes: int = Field(180, ge=0)
     artifact_folder: str = ""
     keep_trace: bool = True
+    check_fifo: bool = True
     triage: TriageSettings = Field(default_factory=TriageSettings)
     summary: SummarySettings = Field(default_factory=SummarySettings)
     baseline: Baseline = Field(default_factory=Baseline)

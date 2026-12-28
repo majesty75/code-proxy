@@ -49,6 +49,7 @@ export function App() {
         return (
           <Setup
             project={project}
+            runs={runs}
             refresh={refresh}
             canPick={state.can_pick}
             problem={state.agent_problem}

@@ -35,6 +35,31 @@ it('filters the test runs and says when none match', async () => {
   expect(screen.getByText('No matching runs')).toBeTruthy()
 })
 
+it('deletes the selected runs that the page shows, but no active one', async () => {
+  const user = userEvent.setup()
+  const files = [{ name: 'results.xml', size: 2048 }]
+  const coverage = { id: 1, hits: 5, new: 5, before: 0, after: 5, total: 9 }
+  const runs = [
+    run({ id: 9, status: 'running', finished: null }),
+    run({ id: 8, status: 'failed', message: 'x' }),
+    run({ result: { folder: '/runs/7', files, coverage } }),
+  ]
+  render(<History runs={runs} go={() => {}} />)
+  const button = () => screen.getByRole<HTMLButtonElement>('button', { name: /^Delete selected/ })
+  expect(button().disabled).toBe(true)
+  expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Select run #9' }).disabled).toBe(true)
+  await user.click(screen.getByRole('checkbox', { name: 'Select all 2' }))
+  await user.selectOptions(screen.getByLabelText('Filter status'), 'Failures')
+  expect(button().textContent).toContain('(1)')
+  await user.selectOptions(screen.getByLabelText('Filter status'), '')
+  await user.click(button())
+  expect(screen.getByText(/The coverage of 1 of them is removed too/)).toBeTruthy()
+  await user.click(screen.getByRole('checkbox', { name: /2\.0 KB/ }))
+  await user.click(screen.getByRole('button', { name: 'Delete 2 runs' }))
+  expect(calls.map((c) => c.path)).toEqual(['runs/8?files=true', 'runs/7?files=true'])
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
 it('starts a run once the checks pass, with the only files and device chosen', async () => {
   serve({
     'GET devices': { devices: [{ serial: 'BOARD1', model: 'EVB', problem: '' }], problem: '' },

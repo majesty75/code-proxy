@@ -164,6 +164,20 @@ def test_projects_are_separate(tmp_path):
     assert list((tmp_path / "data/files").iterdir()) == list((tmp_path / "data/index").iterdir()) == []
 
 
+def test_an_active_run_cannot_be_deleted(tmp_path):
+    c = client(tmp_path, speed=1)
+    run_id = start(c, command="x").json()["id"]
+    c.app.state.services.store.save_attempt(c.project, "one", run_id, {"input": 5})
+    assert c.delete(f"/api/runs/{run_id}").status_code == 409
+    c.post(f"/api/runs/{run_id}/stop")
+    wait_for(c, run_id)
+    assert c.delete(f"/api/runs/{run_id}").status_code == 200
+    store = c.app.state.services.store
+    assert (store.run(run_id), store.events(run_id)) == (None, [])
+    assert store.attempts(c.project) == [{"input": 5, "agent": "triage"}]  # The tokens were used.
+    assert start(c, command="x").json()["id"] == run_id + 1
+
+
 def test_a_project_needs_a_name_and_a_source_folder(tmp_path):
     c = client(tmp_path)
     for name, root in ((" ", str(FIXTURES)), ("a", ""), ("a", str(tmp_path / "gone"))):

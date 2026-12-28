@@ -240,6 +240,7 @@ export interface Settings {
   artifact_folder: string
   /** Save the recording itself, not only its coverage. */
   keep_trace: boolean
+  check_fifo: boolean
   /** model: provider/model, or empty for the one OpenCode uses by itself. minutes: per gap. */
   triage: Triage
   images: Record<string, string>

@@ -17,6 +17,7 @@ export const settings = (values: Partial<Settings> = {}): Settings => ({
   images: { F: 'F' },
   descriptions: { F: 'Flash core' },
   keep_trace: true,
+  check_fifo: true,
   timeout_minutes: 10,
   artifact_folder: '',
   export_format: 'xml',

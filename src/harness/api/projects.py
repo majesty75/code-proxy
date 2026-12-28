@@ -57,14 +57,16 @@ def routes(services: Services) -> APIRouter:
         projects.change(project_id, new.name, new.source_root, new.tester_root)
 
     @router.delete("/api/projects/{project_id}")
-    def remove_project(project_id: int):
-        """The files that its runs saved stay on disk."""
+    def remove_project(project_id: int, files: bool = False):
+        """files: also what its runs saved in their folders."""
         services.project(project_id)
         services.require_idle()
         if explainer.active and explainer.job["project_id"] == project_id:
             raise HTTPException(409, "Wait until the triage agent has finished, or stop it")
         if services.linker.busy(project_id):
             raise HTTPException(409, "Wait until the link agent has finished, or stop it")
+        if files:
+            services.remove_files([r for r in store.runs() if r["project_id"] == project_id])
         explainer.forget(project_id)
         services.linker.forget(project_id)
         services.narrator.forget(project_id)

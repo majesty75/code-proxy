@@ -68,6 +68,10 @@ export function bytes(n: number): string {
   return `${(n / 1024 ** 3).toFixed(1)} GB`
 }
 
+/** Size of the files that runs saved in their folders. */
+export const savedBytes = (runs: Run[]) =>
+  runs.flatMap((r) => (r.result.folder && r.result.files) || []).reduce((sum, f) => sum + f.size, 0)
+
 /** The command without the program name, which is the same in every run. */
 export const shortCommand = (command: string) => command.trim().replace(/^\S+\s+(?=\S)/, '')
 

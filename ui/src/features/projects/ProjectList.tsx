@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Folder, Plus, SlidersHorizontal } from 'lucide-react'
+import { Folder, Plus, SlidersHorizontal, Trash2 } from 'lucide-react'
 import {
   Badge,
   Button,
@@ -13,10 +13,11 @@ import {
   Table,
   Toggle,
 } from '../../components/ui'
-import { api, type State } from '../../lib/api'
+import { api, type Project, type State } from '../../lib/api'
 import { useAction } from '../../lib/async'
 import { navigate } from '../../app/navigation'
 import { started } from '../../lib/run'
+import { DeleteProject } from './DeleteProject'
 
 export function PathField({
   label,
@@ -68,6 +69,7 @@ export function PathField({
 
 export function ProjectList({ state, refresh }: { state: State; refresh: () => Promise<void> }) {
   const [creating, create] = useState(false)
+  const [deleting, ask] = useState<Project>()
   const [name, setName] = useState('')
   const [source, setSource] = useState('')
   const [inherit, setInherit] = useState(false)
@@ -113,7 +115,7 @@ export function ProjectList({ state, refresh }: { state: State; refresh: () => P
             {query ? 'No matching projects' : 'Create a project to configure firmware and recording.'}
           </Empty>
         ) : (
-          <Table columns={['Project', 'Cores', 'AXFs', 'Runs', 'Last run', 'Index', 'Setup']}>
+          <Table columns={['Project', 'Cores', 'AXFs', 'Runs', 'Last run', 'Index', 'Actions']}>
             {filtered.map((p) => {
               const runs = state.runs.filter((r) => r.project_id === p.id)
               return (
@@ -142,6 +144,9 @@ export function ProjectList({ state, refresh }: { state: State; refresh: () => P
                     >
                       <SlidersHorizontal />
                     </IconButton>
+                    <IconButton label={'Delete ' + p.name} onClick={() => ask(p)}>
+                      <Trash2 />
+                    </IconButton>
                   </td>
                 </tr>
               )
@@ -149,6 +154,14 @@ export function ProjectList({ state, refresh }: { state: State; refresh: () => P
           </Table>
         )}
       </Panel>
+      {deleting && (
+        <DeleteProject
+          project={deleting}
+          runs={state.runs.filter((r) => r.project_id === deleting.id)}
+          refresh={refresh}
+          close={() => ask(undefined)}
+        />
+      )}
       {creating && (
         <Dialog title="New project" close={() => create(false)}>
           <form

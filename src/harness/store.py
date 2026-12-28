@@ -61,6 +61,19 @@ class Store:
         rows = self._all("SELECT * FROM runs WHERE id=?", (run_id,))
         return self._run(rows[0]) if rows else None
 
+    def remove_run(self, run_id: int) -> None:
+        """Its coverage must be gone already. The tokens it used stay in the totals of the project."""
+        with self._lock:
+            self._db.execute("BEGIN")
+            try:
+                self._db.execute("UPDATE usage_attempts SET run_id=NULL WHERE run_id=?", (run_id,))
+                self._db.execute("DELETE FROM events WHERE run_id=?", (run_id,))
+                self._db.execute("DELETE FROM runs WHERE id=?", (run_id,))
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+
     def add_event(self, run_id: int, step: str, kind: str, node: str, text: str) -> dict:
         ts = time.time()
         event_id = self._write(
@@ -210,6 +223,9 @@ class Store:
 
     def coverage_ids(self, project_id: int) -> list[int]:
         return [r["id"] for r in self._all("SELECT id FROM coverage_runs WHERE project_id=?", (project_id,))]
+
+    def coverage_of_run(self, run_id: int) -> list[int]:
+        return [r["id"] for r in self._all("SELECT id FROM coverage_runs WHERE run_id=?", (run_id,))]
 
     def remove_coverage(self, coverage_id: int) -> str:
         """Returns the hash of its export if no other run uses that file."""

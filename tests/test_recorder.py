@@ -254,6 +254,39 @@ def test_a_whole_run_ends_in_the_coverage_store(lab):
     }
 
 
+def test_a_deleted_run_takes_its_coverage_along(lab, monkeypatch):
+    run = lab.record()
+    folder, url = Path(run["result"]["folder"]), f"/api/runs/{run['id']}"
+    (folder / "notes.txt").write_text("mine")
+
+    def in_use(self, missing_ok=False):
+        raise PermissionError(13, "The file is in use", str(self))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", in_use)
+        refused = lab.c.delete(url, params={"files": True})
+    assert refused.status_code == 409 and "Close TRACE32" in refused.json()["detail"]
+    assert lab.summary() and lab.c.get(url).status_code == 200
+
+    assert lab.c.delete(url, params={"files": True}).status_code == 200
+    assert lab.summary() is None and lab.c.get("/api/state").json()["runs"] == []
+    assert lab.c.get(url).status_code == lab.c.delete(url).status_code == 404
+    assert [f.name for f in folder.iterdir()] == ["notes.txt"]  # Only what the run saved is deleted.
+
+    # The same export can be merged again, and the files stay unless their deletion is asked for.
+    run = lab.record()
+    folder = Path(run["result"]["folder"])
+    assert run["status"] == "done" and lab.summary()
+    assert lab.c.delete(f"/api/runs/{run['id']}").status_code == 200
+    assert (folder / "results.xml").exists() and lab.summary() is None
+
+
+def test_a_deleted_project_can_take_its_files_along(lab):
+    folder = Path(lab.record()["result"]["folder"])
+    assert lab.c.delete(f"/api/projects/{lab.c.project}", params={"files": True}).status_code == 200
+    assert not folder.parent.exists() and folder.parent.parent.exists()
+
+
 def test_the_next_run_starts_clean(lab):
     (lab.board / "loaded").touch()
     lab.record()
@@ -309,6 +342,18 @@ def test_a_trace_problem_ends_the_run_before_the_test(lab, scenario, step, messa
     assert run["status"] == "failed" and message in run["message"], run["message"]
     assert lab.steps[-1] == {"cmm": "trace32", "arm": "cmm", "burst": "arm"}[step]
     assert (lab.board / "ran").read_text().splitlines() == ["-i tl_init"]
+
+
+def test_the_fifo_check_can_be_off(lab):
+    off = {"check_fifo": False}
+    run = lab.record(settings=off, fifo_overflows=[5, 7])
+    assert run["status"] == "done" and "7 FIFO overflows" in run["message"], run["message"]
+    assert (run["result"]["burst"]["fifo_overflows"], run["result"]["verdict"]) == (5, "hits_only")
+    assert (lab.summary()["missed"], lab.summary()["cores"]) == (0, {"F": "partial"})
+    assert any("FIFO check is off" in text for text in lab.texts)
+
+    run = lab.record(settings=off, flow_errors=[3, 0], fifo_overflows=[5, 0])
+    assert run["status"] == "failed" and "no flow error is allowed" in run["message"], run["message"]
 
 
 def test_a_script_error_names_the_line(lab):

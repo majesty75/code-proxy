@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from .. import adb
+from .. import adb, artifacts
 from ..agents import Agents
 from ..configuration import Settings
 from ..coverage import Coverage
@@ -48,6 +48,19 @@ class Services:
     def require_idle(self) -> None:
         if self.runner.active_id:
             raise HTTPException(409, "Wait until the active run has ended")
+
+    def remove_files(self, runs: list[dict]) -> None:
+        """Before the runs themselves, so that nothing is forgotten when a file is in use."""
+        for run in runs:
+            try:
+                artifacts.remove(run["result"])
+            except OSError as error:
+                name = Path(error.filename or run["result"]["folder"]).name
+                raise HTTPException(
+                    409,
+                    f"{name} of run #{run['id']} could not be deleted: {error.strerror or error}."
+                    " Close TRACE32 and every program that has it open, then try again",
+                ) from None
 
     def list_devices(self) -> dict:
         self.listing = adb.devices()

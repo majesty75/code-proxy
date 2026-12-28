@@ -350,10 +350,15 @@ class Recording:
         burst["fifo_overflows"] = self._count("FIFOFULL", 600)
         run.report(burst=burst)
         self.say(f"{burst['flow_errors']:,} flow errors, {burst['fifo_overflows']:,} FIFO overflows")
-        if burst["flow_errors"] or burst["fifo_overflows"]:
+        # The whole recording is counted again after the test. Overflows there leave only its hits.
+        strict = run.settings["check_fifo"]
+        if burst["flow_errors"] or (strict and burst["fifo_overflows"]):
+            allowed = "none are allowed" if strict else "no flow error is allowed"
             raise StepFailed(
-                f"Burst check: {burst['flow_errors']:,} flow errors and {burst['fifo_overflows']:,} FIFO overflows, none are allowed"
+                f"Burst check: {burst['flow_errors']:,} flow errors and {burst['fifo_overflows']:,} FIFO overflows, {allowed}"
             )
+        if burst["fifo_overflows"]:
+            self.say("The FIFO check is off in Project setup, so the run goes on")
         self._check_source(burst)
         run.done()
 

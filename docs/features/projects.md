@@ -53,6 +53,7 @@ Use **Rebuild index** after changing source files in place. If preparation fails
 | Timeout | 180 minutes | 0 means no timeout |
 | Artifact folder | Data folder | Where the files of each run go |
 | Raw trace | On | Keeps the recording itself. It can take many gigabytes |
+| FIFO check | On | Off lets the test start although the burst check found FIFO overflows. Such a recording only adds hits and proves no miss. Flow errors still end the run |
 
 ## Agents
 
@@ -73,6 +74,6 @@ A decision can be changed at any time. The agent uses the model of the triage po
 - Settings cannot change during a run or triage job of the same project. The page says what is busy.
 - A run keeps the inputs it started with. Editing the project later does not change it.
 - Every setting is checked again on the server when a run starts.
-- Removing a project removes its runs, coverage, findings and agent sessions from the harness. The source folders and the files in run folders stay on disk. Export the reports you need first.
+- Deleting a project, on the **Projects** page or at the end of **General**, removes its runs, coverage, findings, uploaded files and agent sessions. An option also deletes the files in its run folders. The source folders always stay. Export the reports you need first.
 
 Code: `api/projects.py`, `api/code.py`, `projects.py`, `sources.py`, `codemap.py`, `relations.py`, `codebase.py`, `linker.py`, `axf.py`, `configuration.py`, `ui/src/features/projects`.

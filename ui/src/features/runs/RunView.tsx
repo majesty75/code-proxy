@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, Cpu, Plus, Square, Terminal } from 'lucide-react'
+import { Check, Cpu, Plus, Square, Terminal, Trash2 } from 'lucide-react'
 import { Badge, Button, Heading, Notice, Panel, Tabs } from '../../components/ui'
 import {
   api,
@@ -15,6 +15,7 @@ import { duration, phases, type Phase } from '../../lib/run'
 import { useAction } from '../../lib/async'
 import type { Navigate } from '../../app/navigation'
 import { Artifacts } from './Artifacts'
+import { DeleteRuns } from './DeleteRuns'
 import { Effort } from './Effort'
 import { EventLog } from './EventLog'
 import { Graph } from './Graph'
@@ -41,6 +42,7 @@ export function RunView({ run: r, steps, events, samples, go, job, baseline, rat
   const [tab, select] = useState<(typeof tabs)[number]>('Agent graph')
   const { pending, execute, error } = useAction()
   const [now, tick] = useState(() => Date.now() / 1000)
+  const [deleting, ask] = useState(false)
   const running = r.status === 'running'
   useEffect(() => {
     if (!running) return
@@ -86,16 +88,23 @@ export function RunView({ run: r, steps, events, samples, go, job, baseline, rat
                 {testing ? 'Stop recording' : 'Stop run'}
               </Button>
             ) : (
-              <Button onClick={() => go('new', String(r.id))}>
-                <Plus />
-                Use again
-              </Button>
+              <>
+                <Button variant="danger" onClick={() => ask(true)}>
+                  <Trash2 />
+                  Delete run
+                </Button>
+                <Button onClick={() => go('new', String(r.id))}>
+                  <Plus />
+                  Use again
+                </Button>
+              </>
             )}
           </>
         }
       >
         Run #{r.id}
       </Heading>
+      {deleting && <DeleteRuns runs={[r]} close={() => ask(false)} done={() => go('history')} />}
       <Notice>{error}</Notice>
       {r.status !== 'done' && !running && <Notice>{r.message}</Notice>}
       <Pipeline phases={progress} running={running} summarized={!!r.result.summary} />

@@ -55,10 +55,16 @@ def read_export(path: Path) -> dict:
                 span = re.search(r"\\(\d+)(?:--(\d+))?$", text.get("tree", ""))
                 if not span or not text.get("srcpath"):
                     skipped += 1
+                elif "cov" not in text and not int(text.get("bytes") or 0):
+                    # Without a single byte of code there is nothing to run, so TRACE32 gives no state.
+                    skipped += 1
                 else:
                     tag = re.sub(r"[\s_-]", "", text.get("cov", "")).lower()
                     if tag not in TAGS:
-                        raise CoverageError(f"Unknown coverage state in the export: {text.get('cov')!r}")
+                        raise CoverageError(
+                            f"Unknown coverage state in the export: {text.get('cov') or 'none'}, for {text['tree']} "
+                            f"at {text['addrFrom']} with {text.get('bytes') or 0} bytes of code"
+                        )
                     overlay, start = _address(text["addrFrom"])
                     # A range such as 1--339 also takes in the lines without code before 339.
                     waiting.append(

@@ -8,7 +8,7 @@ A run adds its coverage by itself. To add a recording made by hand, import a TRA
 
 Switch on **Full capture with no trace errors or overflow** only when the whole test was recorded without flow errors or FIFO overflows. Otherwise the recording only adds hits and proves no miss.
 
-An export is refused when it was already imported for this core, or when it lists different code than earlier exports of the same AXF.
+An export is refused when it was already imported for this core, or when it lists different code than earlier exports of the same AXF. Line entries without any code have no coverage state in TRACE32 and are left out.
 
 ## Line states
 

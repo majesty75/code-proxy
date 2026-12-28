@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 import type { Settings } from '../../lib/api'
 import { calls, serve } from '../../test/dom'
-import { project, state } from '../../test/fixtures'
+import { project, run, state } from '../../test/fixtures'
 import type { SaveSettings } from './Cores'
 import { CodeSearch } from './CodeSearch'
 import { Cores } from './Cores'
@@ -45,17 +45,21 @@ it('removes a core only after a confirmation, and keeps the original on failure'
 it('saves the recording settings of the project', async () => {
   serve({ 'PUT projects/1/settings': null })
   const user = userEvent.setup()
-  render(<Setup project={project()} canPick={false} refresh={refresh} problem="" links={null} />)
+  render(<Setup project={project()} runs={[]} canPick={false} refresh={refresh} problem="" links={null} />)
   await user.click(screen.getByRole('button', { name: 'Recording' }))
   await user.click(screen.getByRole('checkbox', { name: 'Keep raw trace' }))
+  expect(screen.queryByText(/only adds lines that ran/)).toBeNull()
+  await user.click(screen.getByRole('checkbox', { name: 'Stop when the burst check finds FIFO overflows' }))
+  expect(screen.getByText(/only adds lines that ran/)).toBeTruthy()
   await user.click(screen.getByRole('button', { name: 'Save recording settings' }))
-  expect((calls[0].body as Settings).keep_trace).toBe(false)
+  expect(calls[0].body as Settings).toMatchObject({ keep_trace: false, check_fifo: false })
   expect((await screen.findByText('Settings saved')).getAttribute('role')).toBe('status')
 })
 
 it('shows why a project could not be prepared', () => {
   render(
     <Setup
+      runs={[]}
       project={project({ state: 'failed', problem: 'no C or C++ files' })}
       canPick={false}
       refresh={refresh}
@@ -171,4 +175,26 @@ it('shows which message starts a function, and that nobody sends it', async () =
   await user.selectOptions(screen.getByLabelText('Search for'), 'Variable, macro or type')
   await user.click(screen.getByRole('button', { name: 'Search' }))
   expect((await screen.findByText('gc.cpp:7')).closest('tr')?.textContent).toContain('OnMap')
+})
+
+it('deletes a project from the list, and its files only when asked', async () => {
+  const user = userEvent.setup()
+  const saved = run({ result: { folder: '/runs/1', files: [{ name: 'trace.sad', size: 3 * 1024 ** 3 }] } })
+  render(<ProjectList state={state({ runs: [saved, run({ id: 8, project_id: 2 })] })} refresh={refresh} />)
+  await user.click(screen.getByRole('button', { name: 'Delete Atlas' }))
+  expect(screen.getByRole('dialog').textContent).toContain('1 run, coverage')
+  await user.click(screen.getByRole('checkbox', { name: /3\.0 GB/ }))
+  await user.click(screen.getByRole('button', { name: 'Delete project' }))
+  expect(calls.map((c) => c.method + ' ' + c.path)).toEqual(['DELETE projects/1?files=true'])
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('says why a project cannot be deleted', async () => {
+  serve({ 'DELETE projects/1': new Error('Wait until the active run has ended') })
+  const user = userEvent.setup()
+  render(<Setup project={project()} runs={[]} canPick={false} refresh={refresh} problem="" links={null} />)
+  await user.click(screen.getByRole('button', { name: 'Delete project' }))
+  const dialog = screen.getByRole('dialog')
+  await user.click(within(dialog).getByRole('button', { name: 'Delete project' }))
+  expect((await within(dialog).findByRole('alert')).textContent).toBe('Wait until the active run has ended')
 })

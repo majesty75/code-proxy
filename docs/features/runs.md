@@ -89,4 +89,10 @@ The state of the run and the result of the test are separate. A test can fail an
 
 It lists every attempt, including failed, stopped and interrupted ones. Filter by core, status or command. **Use again** on the page of a run copies its inputs into a new run, where they are checked against the current project. **Export runs** writes the runs of this project as CSV.
 
+Delete runs with **Delete selected** on this page, or with **Delete run** on the page of a run. A filter also limits what is deleted. An active run has to be stopped first. Deleting a run:
+
+- removes its log, results and summary, and the coverage it recorded. Lines that no other recording reached no longer count as covered
+- keeps the findings about gaps, and the tokens it used stay in the totals of the project
+- keeps the saved files, unless **Also delete the saved files** is on. Then every file that the run saved is deleted, but not files that someone added to its folder. If a file is in use, the page says which one. The run then stays in the list, so it can be deleted again later
+
 Code: `api/runs.py`, `api/preflight.py`, `runner.py`, `recorder.py`, `trace32.py`, `powerview.py`, `telemetry.py`, `demo.py`, `ui/src/features/runs`.

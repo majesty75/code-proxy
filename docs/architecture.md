@@ -42,7 +42,7 @@ Everything is under [src/harness](../src/harness).
 | Composition | `app.py` | Creates every part once, registers the routes, starts the server and the window |
 | HTTP | `api/` | One module per area. Each has `routes(services)`, which returns a router. `services.py` holds what the routes share, `contracts.py` the request bodies, `preflight.py` the checks before a run |
 | Runs | `runner.py`, `steps.py`, `demo.py` | One run at a time in a worker thread, the 14 steps, and the simulated run |
-| Hardware | `recorder.py`, `board.py`, `adb.py`, `trace32.py`, `powerview.py`, `telemetry.py` | The recording procedure, ADB, the TRACE32 Remote API, what Windows knows about a TRACE32 that does not answer, and the samples for the trace monitor |
+| Hardware | `recorder.py`, `artifacts.py`, `board.py`, `adb.py`, `trace32.py`, `powerview.py`, `telemetry.py` | The recording procedure, deleting the files of a run, ADB, the TRACE32 Remote API, what Windows knows about a TRACE32 that does not answer, and the samples for the trace monitor |
 | Coverage | `coverage/`, `gaps.py`, `axf.py` | Reads exports, merges recordings, groups missed lines into gaps, reads AXF files |
 | Source | `projects.py`, `syntax.py`, `sources.py`, `codemap.py`, `relations.py`, `codebase.py` | Uploads, background preparation, the search index, the calls in an AXF, calls through pointers and rules, and the answers that join all of it with coverage |
 | Agent layer | `agents/` | Runs any agent on any backend. The only code that knows OpenCode. See [Agents](#agents) |
@@ -207,12 +207,12 @@ All paths start with `/api`. Request bodies are JSON unless noted. Errors are `{
 | `GET state` | Projects, runs, steps, the active run, the triage job and the link job |
 | `GET events` | Server-sent events: `run`, `event`, `projects`, `coverage`, `explain` |
 | `GET devices`, `GET checks`, `POST pick` | ADB devices, recorded software checks, the native file dialog |
-| `projects`, `projects/{id}` | List, create, change and remove projects |
+| `projects`, `projects/{id}` | List, create, change and delete projects. `?files=true` also deletes the files of their runs |
 | `projects/{id}/settings`, `/inputs`, `/files`, `/prepare` | Settings, last run inputs, uploads (raw body), preparation |
 | `projects/{id}/code/…` | `search`, `grep`, `function`, `symbol`, and `unexplained` for the check of the code map |
 | `projects/{id}/code/links`, `links/stop`, `rules/{rule}` | Rules for indirect calls, starting and stopping the link agent, confirming or rejecting a rule |
 | `projects/{id}/check`, `/runs` | Checks before a run, and starting it |
-| `runs/{id}`, `/stop`, `/open` | One run with its events, stop, open its folder |
+| `runs/{id}`, `/stop`, `/open` | One run with its events, deleting it (`?files=true` for its files too), stop, open its folder |
 | `projects/{id}/coverage` | Views, and importing an export (raw body) |
 | `projects/{id}/coverage/{view}` | Summary, with `/functions`, `/lines`, `/gaps`, `/recordings` and `/report` |
 | `projects/{id}/coverage/{view}/explain`, `explain/stop` | Start and stop triage |

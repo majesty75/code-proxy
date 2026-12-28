@@ -251,6 +251,25 @@ def test_unusable_exports_are_refused(c, data, says):
     assert summary(c) is None
 
 
+def test_a_line_without_code_has_no_state(tmp_path):
+    """TRACE32 leaves out the state and the percentages of a line entry with 0 bytes."""
+    empty = (
+        "<line><addrFrom>P:E:20AF8</addrFrom><addrTo>P:E:20AF9</addrTo><tree>main.cpp \\20--20</tree>"
+        f"<srcpath>{SOURCE}</srcpath><ok>0</ok><taken>0</taken><nottaken>0</nottaken><never>0</never>"
+        "<bytes>0</bytes><bytesok>0</bytesok></line>"
+    )
+    path = tmp_path / "x.xml"
+    path.write_bytes(export())
+    plain = read_export(path)
+    path.write_bytes(export().replace(b"<line>", f"{empty}<line>".encode(), 1))
+    assert read_export(path) == plain | {"skipped": 1}
+    path.write_bytes(
+        export().replace(b"<line>", f"{empty.replace('<bytes>0', '<bytes>6')}<line>".encode(), 1)
+    )
+    with pytest.raises(CoverageError, match=r"none, for main.cpp .20--20 at P:E:20AF8 with 6 bytes"):
+        read_export(path)
+
+
 def test_an_export_of_another_build_is_not_merged(c):
     add(c, export())
     answer = add(c, export(ROWS[:-1]))

@@ -83,7 +83,7 @@ The next run kills TRACE32, so it must not start until step 11 has finished.
 `COVerage.EXPORT.JSONE` hangs PowerView on the lab PC and is not used.
 
 **What the XML tells us:**
-- **Overlays.** Addresses look like `P:0:10000`. With overlay support on, TRACE32 writes addresses as `<overlay_id>:<address>`, so the middle number is most likely the overlay ID. Exports so far show only `P:0:`. If lines from the M runtime overlays carry other numbers, each line can be credited to the right overlay. This does not yet prove that the trace decoder picked the right overlay.
+- **Overlays.** Addresses look like `P:0:10000`. With overlay support on, TRACE32 writes addresses as `<overlay_id>:<address>`, so the middle number is most likely the overlay ID. A real H0 export has such addresses, for example `P:E:`, so each line can be credited to its overlay. M is not checked yet. This does not yet prove that the trace decoder picked the right overlay.
 - **Metric.** The file says `metric="object"`. That is stricter than line coverage. Its tags for a line are `never`, `partial`, `ok`, `only exec`, `not exec` and `cond exec`. The last three mean that all instructions ran but a branch went only one way, so for line coverage they count as fully run. An unknown tag or another metric stops the import.
 - **Line ranges.** One entry can span several source lines, such as `520--530`. A range also takes in earlier lines without code: a real export shows `1--339` for a single 6-byte instruction range. The importer therefore never counts a whole range as covered. It credits the last line of the range, which is where the code starts. The user compared a real export with TRACE32's own coverage list, and both agree.
 
@@ -109,7 +109,7 @@ Everything a run saves is in `<artifact folder>/<project name>/run-0001`: `tl_in
 **Recording**
 - Files are always pushed, the driver is always reloaded, and `tl_init` runs before every recording.
 - All TRACE32 processes end before a new one starts. One run at a time.
-- The burst check needs at least 100 records, no flow error, no FIFO overflow and visible source.
+- The burst check needs at least 100 records, no flow error, no FIFO overflow and visible source. A project can switch off the FIFO part. A recording with overflows then only adds hits.
 - One command line per run. When it holds several test cases, the trace does not show which one reached a line.
 - The command must start the chosen tester. Otherwise an old copy in `/data` could run.
 - Timeout 3 hours, 0 for none. Stop during the recording behaves like a timeout.
@@ -184,7 +184,7 @@ H0 passing says nothing about M. Test M with garbage collection, and its power-o
 
 # Open questions
 
-1. **Overlay IDs:** only `P:0:` seen in exports so far. The user tests this separately.
+1. **Overlay IDs:** a real H0 export carries them. Open: whether the trace decoder picks the right overlay, and M. The user tests this separately.
 2. **Virtual memory:** do the CMM scripts load the AXF with `/PlusVM` or `/VM`? The burst check needs the code in virtual memory.
 3. **Idle cores:** an idle core may sleep and give fewer than 100 records, which would fail a good setup. Check this on each core.
 4. **H1:** its clock may change during a test, which can disturb the trace. H1 counts as unproven until a recording of it is clean.

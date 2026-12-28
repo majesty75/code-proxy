@@ -47,6 +47,21 @@ def routes(services: Services) -> APIRouter:
             raise HTTPException(404, "Run not found")
         return {"run": found, "events": store.events(run_id)}
 
+    @router.delete("/api/runs/{run_id}")
+    def remove_run(run_id: int, files: bool = False):
+        """With the coverage it recorded. files: also what it saved in its folder."""
+        found = store.run(run_id)
+        if not found:
+            raise HTTPException(404, "Run not found")
+        if runner.active_id == run_id:
+            raise HTTPException(409, "Stop this run first")
+        if files:
+            services.remove_files([found])
+        for coverage_id in store.coverage_of_run(run_id):
+            services.coverage.remove(coverage_id)
+        store.remove_run(run_id)
+        services.projects.changed()
+
     @router.post("/api/runs/{run_id}/stop", status_code=202)
     def stop(run_id: int):
         if not runner.stop(run_id):

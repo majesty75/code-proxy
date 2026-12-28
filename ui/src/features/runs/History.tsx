@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { Download, Plus } from 'lucide-react'
-import { Badge, Button, Empty, Heading, Panel, Table } from '../../components/ui'
+import { Download, Plus, Trash2 } from 'lucide-react'
+import { Badge, Button, Empty, Heading, Panel, Table, Toggle } from '../../components/ui'
 import type { Run } from '../../lib/api'
 import type { Navigate } from '../../app/navigation'
 import { duration, started } from '../../lib/run'
+import { DeleteRuns } from './DeleteRuns'
 import { download, failed, outcome, tokens } from './metrics'
 
 export function RunActions({ runs, go }: { runs: Run[]; go: Navigate }) {
@@ -24,15 +25,31 @@ export function History({ runs, go, filter = '' }: { runs: Run[]; go: Navigate; 
   const [core, pick] = useState(filter.startsWith('core-') ? filter.slice(5) : '')
   const [status, select] = useState(filter === 'failed' ? 'Failures' : '')
   const [query, search] = useState('')
+  const [marked, mark] = useState<number[]>([])
+  const [deleting, ask] = useState<Run[]>()
   const filtered = runs.filter(
     (r) =>
       (!core || core === r.inputs.core) &&
       (!status || (status === 'Failures' ? failed(r) : status === outcome(r))) &&
       ('#' + r.id + ' ' + r.inputs.command).toLowerCase().includes(query.toLowerCase()),
   )
+  const ended = filtered.filter((r) => r.status !== 'running')
+  // Only what the page shows. A filter must not hide what will be deleted.
+  const chosen = ended.filter((r) => marked.includes(r.id))
   return (
     <>
-      <Heading tag={<Badge>{filtered.length}</Badge>} actions={<RunActions runs={filtered} go={go} />}>
+      <Heading
+        tag={<Badge>{filtered.length}</Badge>}
+        actions={
+          <>
+            <Button variant="danger" disabled={!chosen.length} onClick={() => ask(chosen)}>
+              <Trash2 />
+              Delete selected{chosen.length > 0 && ` (${chosen.length})`}
+            </Button>
+            <RunActions runs={filtered} go={go} />
+          </>
+        }
+      >
         Test runs
       </Heading>
       <div className="stack">
@@ -66,15 +83,44 @@ export function History({ runs, go, filter = '' }: { runs: Run[]; go: Navigate; 
             ))}
           </select>
         </div>
+        {ended.length > 1 && (
+          <Toggle
+            checked={chosen.length === ended.length}
+            onChange={(on) => mark(on ? ended.map((r) => r.id) : [])}
+          >
+            Select all {ended.length}
+          </Toggle>
+        )}
         <Panel>
           {!filtered.length ? (
             <Empty>No matching runs</Empty>
           ) : (
             <Table
-              columns={['Run', 'Command', 'Core', 'Result', 'Started', 'Duration', 'New lines', 'Tokens']}
+              columns={[
+                'Select',
+                'Run',
+                'Command',
+                'Core',
+                'Result',
+                'Started',
+                'Duration',
+                'New lines',
+                'Tokens',
+              ]}
             >
               {filtered.map((r) => (
                 <tr key={r.id}>
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={'Select run #' + r.id}
+                      disabled={r.status === 'running'}
+                      checked={chosen.includes(r)}
+                      onChange={(e) =>
+                        mark(e.target.checked ? [...marked, r.id] : marked.filter((id) => id !== r.id))
+                      }
+                    />
+                  </td>
                   <td>
                     <Button variant="link" onClick={() => go(r.id)}>
                       #{r.id}
@@ -102,6 +148,7 @@ export function History({ runs, go, filter = '' }: { runs: Run[]; go: Navigate; 
           )}
         </Panel>
       </div>
+      {deleting && <DeleteRuns runs={deleting} close={() => ask(undefined)} done={() => ask(undefined)} />}
     </>
   )
 }
