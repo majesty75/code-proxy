@@ -123,7 +123,29 @@ async def link(does: str, agent: dict, names: list[str], call) -> None:
     assert (await call("record_rules", rules=rules))["saved"]
 
 
-WORK = {"triage": triage, "summary": summarize, "links": link}
+async def write_test(does: str, agent: dict, names: list[str], call) -> None:
+    assert "record_test" in agent["system"] and {"get_target", "list_tests", "read", "grep"} < set(names)
+    target = await call("get_target")
+    if does == "slow":
+        time.sleep(60)
+    await call("closest_tests")
+    test = (await call("list_tests", text="write"))["tests"][0]
+    proposal = {
+        "kind": "command",
+        "test": test["name"],
+        "parameters": [{"name": "Ghost", "value": "4"}],
+        "why": "It sends more than 3.",
+        "evidence": [
+            {"claim": "The gap", "type": "source", "ref": f"{target['file']}:{target['first']}"},
+            {"claim": "The test", "type": "test", "ref": f"{test['file']}:{test['line']}"},
+        ],
+    }
+    assert "does not seem to read Ghost" in (await call("record_test", proposal=proposal))["errors"][0]
+    proposal["parameters"][0]["name"] = test["parameters"][0]
+    assert (await call("record_test", proposal=proposal))["saved"]
+
+
+WORK = {"triage": triage, "summary": summarize, "links": link, "tests": write_test}
 does = sys.argv[sys.argv.index("--model") + 1]
 if does == "login":
     sys.exit("Error: 401 Unauthorized")

@@ -56,6 +56,7 @@ export function Policy({
 }) {
   const [draft, set] = useState(settings.triage)
   const [summary, setSummary] = useState(settings.summary)
+  const [tests, setTests] = useState(settings.tests)
   const { pending, error, execute } = useAction()
   const total = draft.weights.reduce((a, b) => a + b, 0)
   return (
@@ -63,7 +64,7 @@ export function Policy({
       className="stack"
       onSubmit={(e) => {
         e.preventDefault()
-        execute(() => save({ ...settings, triage: draft, summary }))
+        execute(() => save({ ...settings, triage: draft, summary, tests }))
       }}
     >
       {problem && <p className="warn">{problem}</p>}
@@ -114,6 +115,34 @@ export function Policy({
               others. Without the model, the calculated text is shown.
             </p>
           </div>
+        </div>
+      </Panel>
+      <Panel title="Test writer agent">
+        <div className="pad stack">
+          <div className="grid">
+            <Input
+              className="mono"
+              label="Test registration macro"
+              placeholder="Enter macro name"
+              pattern="[A-Za-z_][A-Za-z0-9_]*"
+              title="Only the name, without brackets"
+              value={tests.macro}
+              onChange={(e) => setTests({ ...tests, macro: e.target.value.trim() })}
+            />
+            <Input
+              label="Minutes per proposal"
+              type="number"
+              required
+              min={1}
+              max={240}
+              value={tests.minutes || ''}
+              onChange={(e) => setTests({ ...tests, minutes: Number(e.target.value) })}
+            />
+          </div>
+          <p>
+            The macro that adds a test to the tester. The harness finds the tests by it. The agent uses the
+            model above and proposes a command. A person approves and records it.
+          </p>
         </div>
       </Panel>
       <Panel title="Allowed categories" action={<small>Rate each factor from 0 to 5</small>}>

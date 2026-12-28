@@ -16,6 +16,7 @@ class Inputs(BaseModel):
     driver: int | None = None
     tester: int | None = None
     device: str = ""
+    proposal: int | None = None  # The approved proposal of the test writer that this run tries.
 
 
 class Label(BaseModel):
@@ -47,6 +48,20 @@ class Explain(BaseModel):
 
 class Review(BaseModel):
     accept: bool
+
+
+class Propose(BaseModel):
+    """The gap that the test writer works on."""
+
+    view: Identifier
+    gap: str
+
+
+class Decide(BaseModel):
+    """proposed: takes back an earlier decision. command: only for approved."""
+
+    state: Literal["approved", "rejected", "proposed"]
+    command: str = ""
 
 
 class PickRequest(BaseModel):

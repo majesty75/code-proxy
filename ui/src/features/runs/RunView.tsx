@@ -93,6 +93,11 @@ export function RunView({ run: r, steps, events, samples, go, job, baseline, rat
                   <Trash2 />
                   Delete run
                 </Button>
+                {r.inputs.proposal && (
+                  <Button onClick={() => go('tests', String(r.inputs.proposal))}>
+                    Test proposal #{r.inputs.proposal}
+                  </Button>
+                )}
                 <Button onClick={() => go('new', String(r.id))}>
                   <Plus />
                   Use again

@@ -178,6 +178,7 @@ class Store:
         self._write("DELETE FROM runs WHERE project_id=?", (project_id,))
         self._write("DELETE FROM findings WHERE project_id=?", (project_id,))
         self._write("DELETE FROM link_rules WHERE project_id=?", (project_id,))
+        self._write("DELETE FROM test_proposals WHERE project_id=?", (project_id,))
         self._write("DELETE FROM projects WHERE id=?", (project_id,))
 
     # Coverage. The results of a run are in the order of the blocks.
@@ -310,6 +311,37 @@ class Store:
                 "UPDATE link_rules SET state=? WHERE id=? AND project_id=?", (state, rule_id, project_id)
             )
             return done.rowcount > 0
+
+    # Proposals of the test writer. The runs that try one name it in their inputs.
+
+    def proposals(self, project_id: int) -> list[dict]:
+        rows = self._all("SELECT * FROM test_proposals WHERE project_id=? ORDER BY id DESC", (project_id,))
+        return [dict(r) | {k: json.loads(r[k]) for k in ("target", "detail")} for r in rows]
+
+    def proposal(self, project_id: int, proposal_id: int) -> dict | None:
+        return next((p for p in self.proposals(project_id) if p["id"] == proposal_id), None)
+
+    def add_proposal(
+        self,
+        project_id: int,
+        axf: str,
+        view: str,
+        gap: str,
+        target: dict,
+        kind: str,
+        command: str,
+        detail: dict,
+    ) -> int:
+        """target: the lines to reach. They stay the same when the gap gets another ID."""
+        return self._write(
+            "INSERT INTO test_proposals (project_id, axf, view, gap, target, kind, command, created, detail)"
+            " VALUES (?,?,?,?,?,?,?,?,?)",
+            (project_id, axf, view, gap, json.dumps(target), kind, command, time.time(), json.dumps(detail)),
+        )
+
+    def decide_proposal(self, proposal_id: int, state: str, command: str) -> None:
+        """state: proposed, approved or rejected."""
+        self._write("UPDATE test_proposals SET state=?, command=? WHERE id=?", (state, command, proposal_id))
 
     def old_measurements(self) -> list[dict]:
         """Coverage of the first version, which kept no functions or branches."""

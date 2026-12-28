@@ -34,6 +34,7 @@ Features:
 - [Test runs and live graph](docs/features/runs.md)
 - [Coverage and review](docs/features/coverage.md)
 - [Triage policy and runtime](docs/features/triage.md)
+- [Test writer](docs/features/test-writer.md), which proposes a test for a gap
 - [Run and project summaries](docs/features/summaries.md), with the summary agent
 - [Usage, engineering impact and quality](docs/features/impact.md), with the definition of every figure
 

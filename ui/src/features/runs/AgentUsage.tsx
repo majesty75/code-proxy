@@ -7,9 +7,12 @@ const AGENTS: Record<Agent, string> = {
   triage: 'Triage agent',
   summary: 'Summary agent',
   links: 'Link agent',
+  tests: 'Test writer agent',
 }
-/** The link agent is not a part of a run, so it is only listed once it was used. */
-const shown = (used: Used) => (Object.keys(AGENTS) as Agent[]).filter((key) => key !== 'links' || used.links)
+/** These are not a part of a run, so they are only listed once they were used. */
+const APART: readonly Agent[] = ['links', 'tests']
+const shown = (used: Used) =>
+  (Object.keys(AGENTS) as Agent[]).filter((key) => !APART.includes(key) || used[key])
 const LOCAL = ['Orchestrator', 'Coverage agent']
 
 /** Older runs only know a total, and only the triage agent existed then. */

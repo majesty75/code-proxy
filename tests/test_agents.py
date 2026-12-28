@@ -14,6 +14,7 @@ from harness.agents import AgentFailed, NeedsLogin, Toolbox
 from harness.agents.opencode import OpenCode, Receipts
 from harness.linker import LINKS
 from harness.narrator import SUMMARY
+from harness.testwriter import WRITER
 from harness.triage import TRIAGE
 
 pytest_plugins = ("test_triage",)
@@ -122,7 +123,7 @@ def test_a_session_without_an_answer_or_receipt_still_counts(c, use):
     assert (job["usage"]["attempts"], job["usage"]["reported"], job["usage"]["partial"]) == (2, 0, True)
 
 
-@pytest.mark.parametrize("agent", [TRIAGE, SUMMARY, LINKS], ids=lambda agent: agent.name)
+@pytest.mark.parametrize("agent", [TRIAGE, SUMMARY, LINKS, WRITER], ids=lambda agent: agent.name)
 def test_every_agent_is_complete(agent):
     names = [tool.name for tool in agent.tools]
     assert agent.final in names and agent.final in agent.message and len(set(names)) == len(names)

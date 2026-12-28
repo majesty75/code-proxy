@@ -512,3 +512,11 @@ td input[type='number'].minutes {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+.pipeline.flat {
+  margin: 0;
+}
+td.wrap {
+  white-space: normal;
+  min-width: 180px;
+  overflow-wrap: anywhere;
+}

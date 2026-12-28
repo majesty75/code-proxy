@@ -238,3 +238,19 @@ it('says why there are no gaps without a complete recording', async () => {
   expect(await screen.findByText(/^No gaps yet/)).toBeTruthy()
   expect(screen.getByLabelText('Find gaps by').hasAttribute('disabled')).toBe(true)
 })
+
+it('asks for a test only when the reason was accepted', async () => {
+  const go = vi.fn<Navigate>()
+  const accepted = { ...finding, review: 'accepted' as const }
+  const known = { ...part, gaps: [{ ...part.gaps[0], finding: accepted }] }
+  serve({ ...answers, [`GET ${base}/lines`]: [part] })
+  const view = open(true, viewFilter('F', target), go)
+  expect(await screen.findByRole('button', { name: 'Accept' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Propose a test' })).toBeNull()
+  view.unmount()
+  serve({ ...answers, [`GET ${base}/lines`]: [known] })
+  open(true, viewFilter('F', target), go)
+  await userEvent.click(await screen.findByRole('button', { name: 'Propose a test' }))
+  expect(calls.at(-1)).toMatchObject({ path: 'projects/1/tests', body: { view: 'F', gap: 'g9' } })
+  expect(go).toHaveBeenCalledWith('tests')
+})

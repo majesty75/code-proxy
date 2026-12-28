@@ -1,13 +1,20 @@
 import { noun } from '../runs/metrics'
 import { useState } from 'react'
 import { Badge, Button, Empty, Input, Notice, Panel, Select, Toggle } from '../../components/ui'
-import { api, type Cause, type FunctionPart, type Gap, type Reached } from '../../lib/api'
+import { api, type Cause, type FunctionPart, type Gap, type Reached, type TestProposal } from '../../lib/api'
 import { useRead, useAction } from '../../lib/async'
-import { CAUSES, CHOSEN } from '../../lib/causes'
+import { CAUSES, CHOSEN, TESTABLE } from '../../lib/causes'
+import { over, proposalFor, status } from '../tests/proposals'
 import { CategoryBar, CategoryLegend, Swatch } from './Categories'
 
 export type SymbolRef = { module: string; function: string; entry: number }
-type Scope = { base: string; version: number }
+/** The test writer: the proposals of this view, and how to open one or ask for one. */
+export type Tests = {
+  proposals: TestProposal[]
+  open: (id: number) => void
+  propose: (gap: string) => Promise<void>
+}
+type Scope = { base: string; version: number; tests: Tests }
 type Line = FunctionPart['lines'][number]
 /** The lines of a function per state and category. */
 function tally(parts: FunctionPart[]) {
@@ -38,6 +45,7 @@ export function Evidence({
   symbol,
   gapId,
   busy,
+  tests,
 }: { symbol: SymbolRef; gapId?: string; busy: boolean } & Scope) {
   const [only, filter] = useState(false)
   const query = new URLSearchParams({
@@ -112,7 +120,13 @@ export function Evidence({
             {part.gaps
               .filter((g) => !gapId || g.id === gapId)
               .map((g) => (
-                <Decision key={g.id + '-' + g.finding?.id} gap={g} base={base} />
+                <Decision
+                  key={g.id + '-' + g.finding?.id}
+                  gap={g}
+                  base={base}
+                  symbol={symbol}
+                  tests={tests}
+                />
               ))}
           </div>
         ))}
@@ -122,12 +136,19 @@ export function Evidence({
   )
 }
 
-function Decision({ gap, base }: { gap: Gap; base: string }) {
+function Decision({
+  gap,
+  base,
+  symbol,
+  tests,
+}: { gap: Gap; symbol: SymbolRef } & Pick<Scope, 'base' | 'tests'>) {
   const f = gap.finding,
     d = f?.detail
   const [category, choose] = useState<string>(f?.category ?? '')
   const [note, set] = useState(f?.author === 'person' ? f.summary : '')
   const { pending, error, execute } = useAction()
+  const accepted = f && (f.author === 'person' || f.review === 'accepted')
+  const proposal = proposalFor(tests.proposals, { ...symbol, lines: gap.lines })
   function review(accept: boolean) {
     if (!f || (!accept && !confirm('Remove this explanation from the current coverage view?'))) return
     execute(() => api('POST', 'findings/' + f.id + '/review', { accept }))
@@ -178,6 +199,16 @@ function Decision({ gap, base }: { gap: Gap; base: string }) {
             <Button disabled={pending} variant="danger" onClick={() => review(false)}>
               {f.author === 'agent' ? 'Reject' : 'Remove decision'}
             </Button>
+            {accepted && TESTABLE.includes(f.category) && (!proposal || over(proposal)) && (
+              <Button disabled={pending} onClick={() => execute(() => tests.propose(gap.id))}>
+                Propose a test
+              </Button>
+            )}
+            {proposal && (
+              <Button variant="link" onClick={() => tests.open(proposal.id)}>
+                Test proposal #{proposal.id} · {status(proposal).text}
+              </Button>
+            )}
           </div>
         </>
       )}

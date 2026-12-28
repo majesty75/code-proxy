@@ -16,7 +16,7 @@ from .agents import AgentFailed, Agents, ToolError
 from .agents.opencode import OpenCode
 from .analysis import analyze
 from .api import agents as agents_api
-from .api import code, insights, projects, runs, system
+from .api import code, insights, projects, runs, system, tests
 from .api import coverage as coverage_api
 from .api.security import LocalOnly
 from .api.services import Services
@@ -31,10 +31,11 @@ from .projects import ProjectError, Projects
 from .recorder import Recorder
 from .runner import Run, Runner, StepFailed
 from .store import Store
+from .testwriter import TestWriter
 from .triage import Triage
 
 WEB = Path(__file__).parent / "web"
-ROUTES = (projects, code, runs, coverage_api, insights, agents_api, system)
+ROUTES = (projects, code, runs, coverage_api, insights, tests, agents_api, system)
 USER_ERRORS = (ProjectError, CoverageError, CodeError, ToolError, AgentFailed)
 
 
@@ -72,6 +73,7 @@ def build(data: Path, pipeline=None, window=None) -> Services:
     triage, narrator = Triage(store, coverage, files.code, coverage_changed), Narrator(agents)
     explainer = Explainer(hub, coverage, triage, agents)
     linker = Linker(hub, store, coverage, files, agents)
+    writer = TestWriter(hub, store, coverage, files, agents)
 
     def execute(run: Run) -> str:
         message = pipeline(run)
@@ -81,7 +83,7 @@ def build(data: Path, pipeline=None, window=None) -> Services:
 
     runner = Runner(store, hub, execute, demo, narrator)
     return Services(
-        data, store, hub, files, coverage, agents, explainer, linker, narrator, runner, demo, window
+        data, store, hub, files, coverage, agents, explainer, linker, writer, narrator, runner, demo, window
     )
 
 
@@ -147,6 +149,7 @@ def main() -> None:
     def close() -> None:
         services.explainer.close()
         services.linker.close()
+        services.writer.close()
         if services.runner.active_id:
             print("Ending the active run")
             services.runner.close()

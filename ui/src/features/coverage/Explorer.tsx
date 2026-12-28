@@ -7,10 +7,10 @@ import { count, noun } from '../runs/metrics'
 import { share } from '../../lib/run'
 import type { Target } from '../../app/navigation'
 import { CategoryBar, MainCause, Swatch } from './Categories'
-import { Evidence, type SymbolRef } from './Evidence'
+import { Evidence, type SymbolRef, type Tests } from './Evidence'
 import { PlacePicker } from './PlacePicker'
 
-type Scope = { base: string; version: number; busy: boolean }
+type Scope = { base: string; version: number; busy: boolean; tests: Tests }
 /** target: what a link from another page points to. */
 type Props = Scope & { target?: Target }
 

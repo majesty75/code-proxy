@@ -108,7 +108,8 @@ class Session(CodeTools):
             raise ToolError("This gap does not exist any more")
         self._merged: Merged = found[0]
         self.gap: gaps.Gap = found[1]
-        self._store, self._project, self._axf, self._about = store, project, axf, about
+        self._store, self._coverage = store, coverage
+        self._project, self._axf, self._about = project, axf, about
         self._settings = Settings(**project["settings"])
         self._image = self._settings.image(view)
         super().__init__(code(project, self._image, self._merged))

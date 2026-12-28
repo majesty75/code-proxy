@@ -1,6 +1,7 @@
 import {
   Activity,
   ChartNoAxesColumn,
+  FlaskConical,
   History,
   LayoutDashboard,
   Plus,
@@ -13,6 +14,7 @@ export const sections = {
   history: { label: 'Test runs', icon: History },
   coverage: { label: 'Coverage', icon: ChartNoAxesColumn },
   review: { label: 'Gap review', icon: SquarePen },
+  tests: { label: 'Test writer', icon: FlaskConical },
   impact: { label: 'Impact & quality', icon: Activity },
   setup: { label: 'Project setup', icon: SlidersHorizontal },
 }

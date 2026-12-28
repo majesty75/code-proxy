@@ -24,6 +24,7 @@ export const settings = (values: Partial<Settings> = {}): Settings => ({
   baseline: { manual: null, assisted: null, stages: {} },
   rates: { currency: 'USD', input: null, cached: null, output: null },
   summary: { enabled: true, minutes: 5 },
+  tests: { macro: '', minutes: 20 },
   triage: {
     model: '',
     minutes: 10,
@@ -118,6 +119,7 @@ export const state = (values: Partial<State> = {}): State => ({
   active: null,
   explain: null,
   links: null,
+  tests: null,
   agent_problem: '',
   ...values,
 })

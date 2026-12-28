@@ -15,7 +15,14 @@ import {
   Tabs,
   Toggle,
 } from '../../components/ui'
-import { api, importCoverage, type Job, type Project, type CoverageSummary } from '../../lib/api'
+import {
+  api,
+  importCoverage,
+  type Job,
+  type Project,
+  type CoverageSummary,
+  type TestProposal,
+} from '../../lib/api'
 import { useRead, useAction } from '../../lib/async'
 import { share } from '../../lib/run'
 import { readViewFilter, type Navigate } from '../../app/navigation'
@@ -53,7 +60,16 @@ export function Coverage({ project: p, review, job, version, go, initial }: Prop
   const s = data?.[view],
     base = path + '/' + view
   const busy = job?.state === 'running'
-  const scope = { base, version, busy }
+  const proposals = useRead<TestProposal[]>('projects/' + p.id + '/tests', version)
+  const tests = {
+    proposals: proposals.data?.filter((t) => t.view === view) ?? [],
+    open: (id: number) => go('tests', String(id)),
+    propose: async (gap: string) => {
+      await api('POST', 'projects/' + p.id + '/tests', { view, gap })
+      go('tests')
+    },
+  }
+  const scope = { base, version, busy, tests }
   // What a link points to belongs to the view of the link.
   const target = view === link.view ? link.target : undefined
   return (

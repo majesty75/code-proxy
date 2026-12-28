@@ -9,6 +9,14 @@ export const CHOSEN = ALL.filter((c): c is Chosen => c !== 'OPEN' && !UNPROVEN.i
 /** Categories that say a normal test cannot or need not reach the code. */
 export const EXCLUSIONS: readonly Chosen[] = ['DEAD_CODE_CANDIDATE', 'DEVICE_VARIANT', 'POWER_OR_BOOT']
 
+/** Categories that a test can help with. The same as in testwriter.py. */
+export const TESTABLE: readonly Chosen[] = [
+  'HOST_TEST_GAP',
+  'STATE_DEPENDENT',
+  'BACKGROUND',
+  'ERROR_RECOVERY',
+]
+
 /** The category with the most missed lines, and its share of them. Lines that no recording can judge only
  * count when nothing is known to be missed. */
 export function mainCause(causes: Numbers['causes']): { cause: Cause; part: number; whole: number } | null {

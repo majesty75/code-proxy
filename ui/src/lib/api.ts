@@ -20,7 +20,7 @@ export type Triage = {
   allowed: Chosen[]
 }
 /** The agents that use a model. */
-export type Agent = 'triage' | 'summary' | 'links'
+export type Agent = 'triage' | 'summary' | 'links' | 'tests'
 export type AgentUsage = Partial<Record<Agent, Receipt>>
 export type Stage = 'prepare' | 'investigate' | 'review' | 'retry'
 export type Minutes = { manual: number | null; assisted: number | null }
@@ -98,6 +98,8 @@ export interface Inputs {
   tester: number | null
   /** Serial of the ADB device, or empty. */
   device: string
+  /** The approved test proposal that this run tries. */
+  proposal?: number
 }
 /** What a run used. Runs from an older version lack some of it. */
 interface Used {
@@ -110,6 +112,7 @@ interface Used {
   axf?: string
   source_root?: string
   cmm?: string
+  proposal?: number
   export_format?: 'xml' | 'json'
 }
 export interface Run {
@@ -246,6 +249,8 @@ export interface Settings {
   images: Record<string, string>
   descriptions: Record<string, string>
   summary: { enabled: boolean; minutes: number }
+  /** macro: what registers a test in the tester source, or empty. minutes: for one proposal. */
+  tests: { macro: string; minutes: number }
   baseline: Baseline
   rates: Rates
 }
@@ -307,6 +312,7 @@ export interface State {
   active: number | null
   explain: Job | null
   links: LinkJob | null
+  tests: TestJob | null
   /** Why the agents cannot run on this PC, or empty. */
   agent_problem: string
 }
@@ -413,14 +419,59 @@ export interface MapCheck {
   indirect: number
   unexplained: CodeLink[]
 }
-/** The link agent looks for rules. */
-export interface LinkJob {
+/** An agent that works outside of a run. */
+interface AgentJob {
   id: number
   project_id: number
   state: 'running' | 'done' | 'failed' | 'stopped'
   message: string
   doing: string
   usage: Receipt
+}
+/** The link agent looks for rules. */
+export type LinkJob = AgentJob
+/** The test writer proposes a test for one gap. */
+export type TestJob = AgentJob & { view: View; gap: string }
+export type ProposalKind = 'command' | 'new_test' | 'tester_feature' | 'none'
+/** What one recording says about the lines of a proposal. unproven: not complete, so it proves no miss. */
+type Outcome = 'recording' | 'simulated' | 'failed' | 'unproven' | 'missed' | 'partly' | 'reached'
+/** The best of all recordings. confirmed: reached twice with a passed test. */
+export type ProposalResult = Outcome | 'test_failed' | 'confirmed'
+export interface TestProposal {
+  id: number
+  view: View
+  /** The ID that the gap had. It changes when some of its lines are reached. */
+  gap: string
+  target: { module: string; function: string; entry: number; file: string; lines: number[] }
+  kind: ProposalKind
+  /** Empty unless kind is command. */
+  command: string
+  state: 'proposed' | 'approved' | 'rejected'
+  created: number
+  detail: {
+    why: string
+    needs: string
+    warnings: string[]
+    evidence: { claim: string; type: string; ref: string }[]
+    reason: { category: Chosen; summary: string }
+  }
+  /** Newest first. */
+  recordings: { id: number; outcome: Outcome; reached: number[]; test_failed: boolean }[]
+  /** Empty before the first recording. */
+  result: ProposalResult | ''
+}
+/** A test of the tester, read from its source. */
+export interface TestCase {
+  name: string
+  short: string
+  category: string
+  /** file:line of the macro. */
+  registered: string
+  /** Of the function, or empty when it was not found. */
+  file: string
+  line: number
+  parameters: string[]
+  parameters_complete: boolean
 }
 export type RuleState = 'proposed' | 'confirmed' | 'rejected'
 export interface LinkExample {

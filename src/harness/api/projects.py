@@ -65,10 +65,13 @@ def routes(services: Services) -> APIRouter:
             raise HTTPException(409, "Wait until the triage agent has finished, or stop it")
         if services.linker.busy(project_id):
             raise HTTPException(409, "Wait until the link agent has finished, or stop it")
+        if services.writer.busy(project_id):
+            raise HTTPException(409, "Wait until the test writer has finished, or stop it")
         if files:
             services.remove_files([r for r in store.runs() if r["project_id"] == project_id])
         explainer.forget(project_id)
         services.linker.forget(project_id)
+        services.writer.forget(project_id)
         services.narrator.forget(project_id)
         for coverage_id in store.coverage_ids(project_id):
             coverage.remove(coverage_id)
@@ -92,13 +95,15 @@ def routes(services: Services) -> APIRouter:
         inputs = Inputs(**project["inputs"])
         if inputs.core not in new.cores:
             inputs.core = next(iter(new.cores), "F")
-        store.change_project(project_id, settings=new.model_dump(), inputs=inputs.model_dump())
+        store.change_project(
+            project_id, settings=new.model_dump(), inputs=inputs.model_dump(exclude={"proposal"})
+        )
         projects.changed()
 
     @router.put("/api/projects/{project_id}/inputs")
     def save_inputs(project_id: int, new: Inputs):
         require_core(Settings(**services.project(project_id)["settings"]), new.core)
-        store.change_project(project_id, inputs=new.model_dump())
+        store.change_project(project_id, inputs=new.model_dump(exclude={"proposal"}))
 
     @router.post("/api/projects/{project_id}/files", status_code=201)
     async def upload(

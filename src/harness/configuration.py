@@ -55,6 +55,15 @@ class SummarySettings(BaseModel):
     minutes: int = Field(5, ge=1, le=60)
 
 
+class TestSettings(BaseModel):
+    """macro: what registers a test in the tester source. minutes: for one proposal."""
+
+    __test__ = False  # Not a class of tests, whatever pytest thinks.
+
+    macro: str = Field("", pattern=r"^([A-Za-z_]\w*)?$")
+    minutes: int = Field(20, ge=1, le=240)
+
+
 class StageMinutes(BaseModel):
     manual: Minutes | None = None
     assisted: Minutes | None = None
@@ -102,6 +111,7 @@ class Settings(BaseModel):
     check_fifo: bool = True
     triage: TriageSettings = Field(default_factory=TriageSettings)
     summary: SummarySettings = Field(default_factory=SummarySettings)
+    tests: TestSettings = Field(default_factory=TestSettings)
     baseline: Baseline = Field(default_factory=Baseline)
     rates: Rates = Field(default_factory=Rates)
 

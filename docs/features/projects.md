@@ -13,7 +13,7 @@ Enter a name and the firmware source folder on the Projects page. A new project 
 | Setting | Meaning |
 |---|---|
 | Firmware source | Root folder of the source that the AXF files were built from. It is read in place |
-| Tester source | Optional. Without it, the triage agent cannot know which tests exist |
+| Tester source | Optional. Without it, the triage agent cannot know which tests exist, and the test writer cannot start |
 | Core ID | Name of a core in this project, such as `H0`. Letters, digits, `_` and `-`, up to 48 characters |
 | Image key | Name of the image the core executes. Cores with the same key share one AXF and get a merged view |
 | CMM path | TRACE32 script that attaches to the core and sets up the trace. It stays in place, because it can call other scripts next to it |
@@ -57,7 +57,7 @@ Use **Rebuild index** after changing source files in place. If preparation fails
 
 ## Agents
 
-See [Triage policy](triage.md) and [Summaries](summaries.md#summary-agent).
+See [Triage policy](triage.md), [Summaries](summaries.md#summary-agent) and [Test writer](test-writer.md#set-it-up).
 
 **Indirect calls** shows how many calls through pointers the source has, and for how many the harness finds a possible target by itself. **Find rules** starts the link agent. It describes how the firmware calls functions without naming them, for example through a command table or an overlay loader.
 

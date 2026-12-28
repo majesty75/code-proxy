@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from ..runner import Busy
 from .contracts import Inputs
-from .preflight import problems, require_core, snapshot
+from .preflight import problems, require_approved, require_core, snapshot
 from .services import Services
 
 
@@ -27,7 +27,9 @@ def routes(services: Services) -> APIRouter:
     def start(request: Request, project_id: int, new: Inputs):
         project, settings = services.project(project_id), services.settings(project_id)
         require_core(settings, new.core)
-        store.change_project(project_id, inputs=new.model_dump())
+        if new.proposal is not None:
+            require_approved(store.proposal(project_id, new.proposal), new, settings)
+        store.change_project(project_id, inputs=new.model_dump(exclude={"proposal"}))
         if not new.command.strip():
             raise HTTPException(422, "Enter a test command")
         # A simulated run opens no files, so it only needs a command.

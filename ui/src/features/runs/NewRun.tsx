@@ -1,9 +1,18 @@
 import { useEffect, useState } from 'react'
 import { Play, Settings2 } from 'lucide-react'
 import { Badge, Button, Empty, Heading, Input, Notice, Panel, Select } from '../../components/ui'
-import { api, type Project, type Devices, type Inputs, type Problem, type Run } from '../../lib/api'
+import {
+  api,
+  type Project,
+  type Devices,
+  type Inputs,
+  type Problem,
+  type Run,
+  type TestProposal,
+} from '../../lib/api'
 import { message, useAction } from '../../lib/async'
 import { navigate, type Navigate } from '../../app/navigation'
+import { coresOf, lines } from '../tests/proposals'
 
 type Props = {
   project: Project
@@ -11,12 +20,20 @@ type Props = {
   active?: Run
   go: Navigate
   previous?: Run
+  /** An approved test proposal. The run is recorded for it. */
+  proposal?: TestProposal
   refresh: () => Promise<void>
 }
-function initial(p: Project, previous?: Run): Inputs {
-  const input = previous
+function initial(p: Project, previous?: Run, proposal?: TestProposal): Inputs {
+  const input: Inputs = previous
     ? { ...p.inputs, ...previous.inputs.picked, command: previous.inputs.command, core: previous.inputs.core }
-    : p.inputs
+    : { ...p.inputs }
+  if (proposal) {
+    const cores = coresOf(p.settings, proposal.view)
+    if (!cores.includes(input.core)) input.core = cores[0] ?? ''
+    input.command = proposal.command
+    input.proposal = proposal.id
+  }
   const choice = (kind: 'driver' | 'tester') => {
     const files = p.files.filter((f) => f.kind === kind)
     return files.some((f) => f.id === input[kind])
@@ -32,15 +49,15 @@ function initial(p: Project, previous?: Run): Inputs {
     tester: choice('tester'),
   }
 }
-export function NewRun({ project: p, demo, active, go, previous, refresh }: Props) {
-  const [input, set] = useState(() => initial(p, previous))
+export function NewRun({ project: p, demo, active, go, previous, proposal, refresh }: Props) {
+  const [input, set] = useState(() => initial(p, previous, proposal))
   const [devices, list] = useState<Devices>()
   const [result, show] = useState<{ input: Inputs; problems: Problem[] }>()
   const [saved, markSaved] = useState<Inputs>()
   const { pending, error, execute } = useAction()
   // The answer to an earlier choice says nothing about this one.
   const checks = result?.input === input ? result.problems : undefined
-  const cores = Object.keys(p.settings.cores)
+  const cores = proposal ? coresOf(p.settings, proposal.view) : Object.keys(p.settings.cores)
   const path = 'projects/' + p.id
   const image = p.settings.images[input.core]
   useEffect(() => {
@@ -177,10 +194,21 @@ export function NewRun({ project: p, demo, active, go, previous, refresh }: Prop
                     </Select>
                   ))}
                 </div>
+                {proposal && (
+                  <p>
+                    Test proposal{' '}
+                    <Button variant="link" onClick={() => go('tests', String(proposal.id))}>
+                      #{proposal.id}
+                    </Button>{' '}
+                    for {lines(proposal.target.lines).toLowerCase()} of{' '}
+                    <code>{proposal.target.function}</code>. The recording shows whether they run.
+                  </p>
+                )}
                 <Input
                   className="mono"
                   label="Test command"
                   required
+                  readOnly={!!proposal}
                   value={input.command}
                   onChange={(e) => set({ ...input, command: e.target.value })}
                 />

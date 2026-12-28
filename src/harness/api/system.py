@@ -36,6 +36,7 @@ def routes(services: Services) -> APIRouter:
             "active": services.runner.active_id,
             "explain": services.explainer.job,
             "links": services.linker.job,
+            "tests": services.writer.job,
             "agent_problem": services.agents.problem(),
         }
 

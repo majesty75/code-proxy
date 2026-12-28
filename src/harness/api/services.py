@@ -18,6 +18,7 @@ from ..narrator import Narrator
 from ..projects import Projects
 from ..runner import Runner
 from ..store import Store
+from ..testwriter import TestWriter
 
 
 @dataclass
@@ -30,6 +31,7 @@ class Services:
     agents: Agents
     explainer: Explainer
     linker: Linker
+    writer: TestWriter
     narrator: Narrator
     runner: Runner
     demo: bool

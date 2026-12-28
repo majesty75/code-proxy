@@ -178,20 +178,26 @@ def around(index: Path, file: str, line: int, *kinds: str) -> dict | None:
     return found[0] if found else None
 
 
+def excerpt(index: Path, file: str, first: int, last: int) -> str:
+    """The indexed text of these lines. Blank parts can be missing in the index and stay blank."""
+    lines = [""] * (last - first + 1)
+    for part in rows(
+        index,
+        "SELECT first, text FROM chunk WHERE file = ? AND first <= ? AND last >= ? ORDER BY first",
+        (file, last, first),
+    ):
+        for n, line in enumerate(part["text"].split("\n"), part["first"] - first):
+            if 0 <= n < len(lines):
+                lines[n] = line
+    return "\n".join(lines)
+
+
 def _whole(index: Path, chunk: dict) -> tuple[int, str]:
     """First line and text of the function that a chunk is part of, because long ones are split."""
     own = around(index, chunk["file"], chunk["first"], "function") if chunk["kind"] == "function" else None
     if not own or (own["first"], own["last"]) == (chunk["first"], chunk["last"]):
         return chunk["first"], chunk["text"]
-    lines = [""] * (own["last"] - own["first"] + 1)
-    for part in rows(
-        index,
-        "SELECT first, text FROM chunk WHERE file = ? AND first BETWEEN ? AND ?",
-        (chunk["file"], own["first"], own["last"]),
-    ):
-        text, at = part["text"].split("\n"), part["first"] - own["first"]
-        lines[at : at + len(text)] = text
-    return own["first"], "\n".join(lines)
+    return own["first"], excerpt(index, own["file"], own["first"], own["last"])
 
 
 def uses(index: Path, name: str, limit: int = 400) -> tuple[list[dict], bool]:

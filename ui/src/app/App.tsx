@@ -10,6 +10,8 @@ import { RunView } from '../features/runs/RunView'
 import { Coverage } from '../features/coverage/Coverage'
 import { Overview } from '../features/insights/Overview'
 import { Impact } from '../features/insights/Impact'
+import { ProposedRun } from '../features/tests/ProposedRun'
+import { TestWriter } from '../features/tests/TestWriter'
 import { Shell } from './Shell'
 import { navigate, readPlace, type Navigate } from './navigation'
 import { useHarness } from './useHarness'
@@ -57,15 +59,24 @@ export function App() {
             initial={filter}
           />
         )
-      case 'new':
+      case 'new': {
+        const props = { project, active, refresh, demo: state.demo, go }
+        const proposal = /^t(\d+)$/.exec(filter ?? '')
+        return proposal ? (
+          <ProposedRun {...props} id={Number(proposal[1])} />
+        ) : (
+          <NewRun {...props} previous={runs.find((r) => String(r.id) === filter)} />
+        )
+      }
+      case 'tests':
         return (
-          <NewRun
+          <TestWriter
             project={project}
-            active={active}
-            refresh={refresh}
-            demo={state.demo}
+            job={state.tests?.project_id === project.id ? state.tests : null}
+            problem={state.agent_problem}
+            version={version}
             go={go}
-            previous={runs.find((r) => String(r.id) === filter)}
+            initial={filter}
           />
         )
       case 'history':

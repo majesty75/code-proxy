@@ -6,28 +6,23 @@ applies the rule, refuses it when no link follows, and shows the links to a pers
 rules reach the triage agent.
 """
 
-import logging
-import threading
-import time
 from collections.abc import Callable
 
 from pydantic import BaseModel, Field
 
 from . import codetools
-from .agents import Agent, AgentFailed, Agents, NeedsLogin, Tool, Toolbox, ToolError
+from .agents import Agent, Agents, Tool, Toolbox, ToolError
 from .codebase import Codebase, CodeError
 from .codemap import base
 from .codetools import CODE_TOOLS, CodeTools
 from .configuration import Settings
 from .coverage import Coverage
 from .hub import Hub
-from .insights.usage import aggregate
+from .jobs import AgentJob
 from .projects import Projects
 from .relations import Rule, RuleError
-from .runner import Busy, Stopped
 from .store import Store
 
-log = logging.getLogger(__name__)
 MINUTES = 60
 MAX_RULES = 40
 EXAMPLES = 8
@@ -180,20 +175,12 @@ class Session(CodeTools):
         return "" if 1 <= int(line) <= len(lines) and lines[int(line) - 1].strip() else f"no code at {ref}"
 
 
-class Linker:
+class Linker(AgentJob):
     """Runs the link agent for one project at a time. It needs no board and is not a part of a run."""
 
     def __init__(self, hub: Hub, store: Store, coverage: Coverage, projects: Projects, agents: Agents):
-        self._hub, self._store, self._coverage, self._projects, self._agents = (
-            hub,
-            store,
-            coverage,
-            projects,
-            agents,
-        )
-        self._lock, self._writing, self._stop = threading.Lock(), threading.Lock(), threading.Event()
-        self._thread: threading.Thread | None = None
-        self.job: dict | None = None  # The last one.
+        super().__init__(hub, agents, LINKS)
+        self._store, self._coverage, self._projects = store, coverage, projects
 
     def open(self, project: dict, image: str) -> Codebase:
         """The code of an image, with the coverage of all cores that run it."""
@@ -214,49 +201,12 @@ class Linker:
         job = self.job if self.job and self.job["project_id"] == project["id"] else None
         return {"figures": figures, "rules": self._store.rules(project["id"]), "job": job}
 
-    def busy(self, project_id: int) -> bool:
-        return bool(self.job and self.job["state"] == "running" and self.job["project_id"] == project_id)
-
     def start(self, project: dict, address: str) -> None:
-        self._agents.check()
-        with self._lock:
-            if self.job and self.job["state"] == "running":
-                raise Busy
+        def prepare() -> Callable[[], str]:
             code, ran = self._work_of(project)
-            self._stop = threading.Event()
-            self._changed(
-                id=time.time_ns() // 1000,
-                project_id=project["id"],
-                state="running",
-                message="",
-                doing="",
-                usage=aggregate([]),
-            )
-            self._thread = threading.Thread(
-                target=self._run, args=(project, code, ran, address), name="links", daemon=True
-            )
-            self._thread.start()
+            return lambda: self._find(project, code, ran, address)
 
-    def stop(self) -> bool:
-        if not self.job or self.job["state"] != "running":
-            return False
-        self._stop.set()
-        return True
-
-    def close(self) -> None:
-        self.stop()
-        if self._thread:
-            self._thread.join(15)
-
-    def forget(self, project_id: int) -> None:
-        if self.job and self.job["project_id"] == project_id:
-            self.job = None
-        self._agents.forget(LINKS, project_id)
-
-    def _changed(self, **values) -> None:
-        with self._writing:  # The worker reports the end, and a tool call what the agent does.
-            self.job = {**(self.job or {}), **values}
-        self._hub.send({"type": "projects"})
+        self._begin(project["id"], prepare)
 
     def _work_of(self, project: dict) -> tuple[Codebase, dict[str, list[dict]]]:
         """The code of the image with most recordings, and what ran in each image without a known way in."""
@@ -274,30 +224,18 @@ class Linker:
             best = max(best, (found["checked"], code), key=lambda b: b[0])
         return best[1], ran
 
-    def _run(self, project: dict, code: Codebase, ran: dict, address: str) -> None:
-        state, message = "done", ""
-        try:
-            session = self._agents.session(
-                LINKS, project["id"], None, Settings(**project["settings"]).triage.model, "links"
-            )
+    def _find(self, project: dict, code: Codebase, ran: dict, address: str) -> str:
+        session = self._agents.session(
+            LINKS, project["id"], None, Settings(**project["settings"]).triage.model, "links"
+        )
 
-            def save(rules: list[dict]) -> None:
-                for r in rules:
-                    detail = r["detail"] | {"evidence": r["evidence"]} | session.about
-                    self._store.add_rule(project["id"], r["rule"], r["reason"].strip(), detail)
+        def save(rules: list[dict]) -> None:
+            for r in rules:
+                detail = r["detail"] | {"evidence": r["evidence"]} | session.about
+                self._store.add_rule(project["id"], r["rule"], r["reason"].strip(), detail)
 
-            target = Session(code, ran, self._store.rules(project["id"]), save)
-            tools = Toolbox(LINKS, target, lambda tool, given: self._changed(doing=DOING[tool](given)))
-            session.run(
-                tools, MINUTES * 60, self._stop, address, lambda used: self._changed(usage=aggregate([used]))
-            )
-            count = len(target.saved or ())
-            message = f"New rules to confirm: {count}" if count else "No further rule found"
-        except Stopped:
-            state, message = "stopped", "Stopped by the user"
-        except (AgentFailed, NeedsLogin) as e:
-            state, message = "failed", str(e)
-        except Exception as e:
-            log.exception("The link agent crashed")
-            state, message = "failed", f"Unexpected error: {e}"
-        self._changed(state=state, message=message, doing="")
+        target = Session(code, ran, self._store.rules(project["id"]), save)
+        tools = Toolbox(LINKS, target, lambda tool, given: self._changed(doing=DOING[tool](given)))
+        session.run(tools, MINUTES * 60, self._stop, address, self._used)
+        count = len(target.saved or ())
+        return f"New rules to confirm: {count}" if count else "No further rule found"

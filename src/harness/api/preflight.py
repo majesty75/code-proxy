@@ -16,6 +16,16 @@ def require_core(settings: Settings, core: str) -> str:
     return settings.images[core]
 
 
+def require_approved(proposal: dict | None, inputs: Inputs, settings: Settings) -> None:
+    """A run only counts for a proposal when it is what a person approved."""
+    if not proposal or proposal["state"] != "approved":
+        raise HTTPException(422, "This test proposal is not approved")
+    if inputs.command.strip() != proposal["command"]:
+        raise HTTPException(422, "The command is not the one that was approved. Approve the new one first")
+    if inputs.core not in settings.views().get(proposal["view"], ()):
+        raise HTTPException(422, f"Choose a core of {proposal['view']}, where the gap is")
+
+
 def cmm_problem(path: str) -> str:
     if not path:
         return "Add the CMM script"
@@ -92,4 +102,4 @@ def snapshot(project: dict, inputs: Inputs, settings: Settings, store: Store) ->
         "hashes": {kind: file["sha256"] for kind, file in used.items() if file},
         "export_format": settings.export_format,
         "timeout_minutes": settings.timeout_minutes,
-    }
+    } | ({"proposal": inputs.proposal} if inputs.proposal else {})

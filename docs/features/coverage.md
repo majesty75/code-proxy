@@ -65,6 +65,6 @@ The queue lists the most useful gaps first: those in functions that ran partly c
 
 A classification by a person always wins over the agent. A finding belongs to the exact lines of its gap. When a later recording reaches some of them, the rest is a new gap without a reason. When all are reached, the finding is closed.
 
-[Triage policy](triage.md) explains the categories and how to start the agent.
+[Triage policy](triage.md) explains the categories and how to start the agent. **Propose a test** at an accepted gap starts the [test writer](test-writer.md).
 
 Code: `api/coverage.py`, `coverage/`, `gaps.py`, `report.py`, `ui/src/features/coverage`.

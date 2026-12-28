@@ -9,7 +9,7 @@ What the harness does on the hardware, what was decided, and what comes next. Ot
 | What do I need on the PC and in a project? | [docs/prerequisites.md](docs/prerequisites.md) |
 | How do the agents read source, and how do they run? | [docs/agents.md](docs/agents.md) |
 
-Scope: phase 1, from a recording to a list of gaps with reasons. Writing tests is phase 2.
+Scope: phase 1, from a recording to a list of gaps with reasons. Writing tests is phase 2. Its first stage, commands for tests that exist, is built. The [next stages](docs/test-writer.md) are not decided yet.
 
 # Recording
 
@@ -128,9 +128,10 @@ Everything a run saves is in `<artifact folder>/<project name>/run-0001`: `tl_in
 - Partly run in two recordings stays partly run, because the export does not say which instructions ran.
 
 **Agents**
-- Only the triage, summary and link agents use a model. Verdict, merging and the order of gaps are fixed rules in code.
+- Only the triage, summary, link and test writer agents use a model. Verdict, merging and the order of gaps are fixed rules in code.
 - The orchestrator and coverage agents are **not connected**. Their [skills](skills) are ready for the day a model takes over those decisions. [docs/agents.md](docs/agents.md#agents-that-are-not-connected) says what is missing.
 - The link agent proposes **rules** for calls that the binary does not show. Code applies them, and only a rule that a person confirmed is used. It is started from the project setup and is not a part of a run.
+- The test writer proposes a command for a gap whose reason a person accepted. A person approves and records it, and the recording decides. For now it must not change the configuration of the device.
 - Triage is a job of its own. It works on the merged coverage, needs no board, and can run during a recording.
 - 14 gap categories. The agent chooses from nine, the harness sets three. `PRODUCT_EXCLUDED` and `COMPILED_OUT` are only for source that someone asks about, because such code never appears in an export. They are not built.
 - F first, then H0 and M after the overlay test.
@@ -153,6 +154,7 @@ Everything a run saves is in `<artifact folder>/<project name>/run-0001`: `tl_in
 | Code map from the AXF, and the tools `function`, `symbol`, `search`, `grep`, `read` | Built, tested with a small AXF linked for Cortex-M7. **Next:** the real F AXF on the lab PC, then its check against a recording |
 | Triage check | An engineer labels about 30 gaps without seeing the answers. The numbers decide which labels can be trusted |
 | Calls through pointers, and the link agent with its rules for commands, IPC and overlays | Built, tested with stand-ins. **Next:** run it on the real source once the map works, and check its rules |
+| Test writer, stage 1: commands for tests that exist | Built, tested with stand-ins. **Next:** check the list of existing tests on the lab PC, then try 10 real gaps with a checked reason |
 | Tables that are filled at run time | Not built. Reading RAM after a test needs a trial on the board |
 | More source tools | Only what the triage check shows to be missing. Candidates are in [docs/agents.md](docs/agents.md#source-retrieval) |
 | H0 and M | After the overlay test |

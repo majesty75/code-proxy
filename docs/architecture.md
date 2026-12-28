@@ -46,7 +46,7 @@ Everything is under [src/harness](../src/harness).
 | Coverage | `coverage/`, `gaps.py`, `axf.py` | Reads exports, merges recordings, groups missed lines into gaps, reads AXF files |
 | Source | `projects.py`, `syntax.py`, `sources.py`, `codemap.py`, `relations.py`, `codebase.py` | Uploads, background preparation, the search index, the calls in an AXF, calls through pointers and rules, and the answers that join all of it with coverage |
 | Agent layer | `agents/` | Runs any agent on any backend. The only code that knows OpenCode. See [Agents](#agents) |
-| Agents | `triage.py`, `explain.py`, `narrator.py`, `analysis.py`, `linker.py`, `codetools.py` | What the three agents are, their tools, and the checks of their answers |
+| Agents | `triage.py`, `explain.py`, `narrator.py`, `analysis.py`, `linker.py`, `testwriter.py`, `testlist.py`, `jobs.py`, `codetools.py` | What the four agents are, their tools, and the checks of their answers. `testlist.py` reads the tests of the tester, and `jobs.py` runs an agent outside of a run |
 | Figures | `insights/`, `report.py` | Calculated summaries, evidence, usage, project figures, and the HTML and Excel reports |
 | Storage | `store.py`, `schema.py`, `configuration.py` | SQLite, migrations, and the validated project settings |
 | Live updates | `hub.py` | Sends messages from worker threads to every open page |
@@ -63,7 +63,7 @@ Everything is under [ui/src](../ui/src).
 | `components/ui/` | Buttons, fields, dialogs, panels, tables and tabs |
 | `components/charts/` | The area chart and the bars. SVG and CSS, without a chart library |
 | `lib/` | The API contracts and the request helper, formatting, gap categories |
-| `features/` | One folder per area: `projects`, `runs`, `coverage`, `insights`. Tests are next to the screens |
+| `features/` | One folder per area: `projects`, `runs`, `coverage`, `tests`, `insights`. Tests are next to the screens |
 | `styles/` | Colour tokens for both themes, layout, charts |
 | `test/` | Sample data and a stand-in server for screen tests |
 
@@ -108,6 +108,7 @@ sequenceDiagram
 | Server | Requests and the event stream | Blocking work goes to a thread pool |
 | `run-<id>` | One run, including its summary | One at a time, because there is one board |
 | `explain` | One triage job, gap after gap | One at a time. It can run during a recording |
+| `links`, `tests` | The link agent, and the test writer for one gap | One of each at a time |
 | Preparation | AXF files and the source index | A queue |
 
 Threads talk to the page through `Hub.send` only. A second run or triage job is refused with status 409.
@@ -122,7 +123,7 @@ The data folder is `~/.coverage-harness`, or the one given with `--data`. Demo r
 | `files/` | Copies of AXF files, drivers and testers, stored by hash |
 | `index/` | One search index per source folder, and one code map per AXF. Both are built again when missing |
 | `coverage/` | Every imported export, compressed |
-| `triage/`, `summary/` | What OpenCode printed, per project and session |
+| `triage/`, `summary/`, `links/`, `tests/` | What OpenCode printed, per project and session |
 | `runs/` | The artifacts of each run, unless the project sets another folder |
 
 The data folder can hold firmware source in agent sessions, so treat it as confidential.
@@ -136,6 +137,7 @@ The data folder can hold firmware source in agent sessions, so treat it as confi
 | `coverage_runs` | The result of each recording for those blocks |
 | `findings` | Every classification of a gap, by a person or the agent |
 | `link_rules` | Rules for indirect calls: proposed, confirmed or rejected |
+| `test_proposals` | Proposals of the test writer with the lines they should reach. A run names its proposal in its inputs |
 | `usage_attempts` | One token receipt per agent session, with the agent and run |
 
 `schema.py` creates what is missing at every start and adds new columns with a default. A change that moves data copies the database first. Settings are stored as JSON and validated by `configuration.py`, so a new setting needs a default there and no migration.
@@ -155,14 +157,14 @@ A line only counts as missed when every core of the view has a complete recordin
 
 All agents run through the agent layer in `agents/`. Its backend today is OpenCode, which holds the sign-in to the model.
 
-| | Triage agent | Summary agent | Link agent |
-|---|---|---|---|
-| Task | Why one gap was missed | What one run means, in plain words | How the firmware reaches functions without a direct call |
-| Starts | From the Coverage page, or after a run if switched on | After a finished run that added coverage | From the project setup. Not a part of a run |
-| Sees | One gap, the project's source and tests | The calculated facts of one run. No source | The source, and what ran without a known way in |
-| Tools | `triage.py`, `codetools.py` | `narrator.py` | `linker.py`, `codetools.py` |
-| Instructions | [triage-agent](../skills/triage-agent/SKILL.md) | [summary-agent](../skills/summary-agent/SKILL.md) | [link-agent](../skills/link-agent/SKILL.md) |
-| Without an answer | One more try, then the gap stays open | The calculated summary stays | The rules stay as they are |
+| | Triage agent | Summary agent | Link agent | Test writer |
+|---|---|---|---|---|
+| Task | Why one gap was missed | What one run means, in plain words | How the firmware reaches functions without a direct call | Which test reaches one gap |
+| Starts | From the Coverage page, or after a run if switched on | After a finished run that added coverage | From the project setup. Not a part of a run | From a gap with an accepted reason. Not a part of a run |
+| Sees | One gap, the project's source and tests | The calculated facts of one run. No source | The source, and what ran without a known way in | One gap, its reason and earlier tries, the source, and the tests that exist |
+| Tools | `triage.py`, `codetools.py` | `narrator.py` | `linker.py`, `codetools.py` | `testwriter.py`, `codetools.py` |
+| Instructions | [triage-agent](../skills/triage-agent/SKILL.md) | [summary-agent](../skills/summary-agent/SKILL.md) | [link-agent](../skills/link-agent/SKILL.md) | [test-writer-agent](../skills/test-writer-agent/SKILL.md) |
+| Without an answer | One more try, then the gap stays open | The calculated summary stays | The rules stay as they are | No proposal is saved |
 
 ### The agent layer
 
@@ -204,7 +206,7 @@ All paths start with `/api`. Request bodies are JSON unless noted. Errors are `{
 
 | Path | Purpose |
 |---|---|
-| `GET state` | Projects, runs, steps, the active run, the triage job and the link job |
+| `GET state` | Projects, runs, steps, the active run, and the jobs of the triage agent, link agent and test writer |
 | `GET events` | Server-sent events: `run`, `event`, `projects`, `coverage`, `explain` |
 | `GET devices`, `GET checks`, `POST pick` | ADB devices, recorded software checks, the native file dialog |
 | `projects`, `projects/{id}` | List, create, change and delete projects. `?files=true` also deletes the files of their runs |
@@ -217,6 +219,7 @@ All paths start with `/api`. Request bodies are JSON unless noted. Errors are `{
 | `projects/{id}/coverage/{view}` | Summary, with `/functions`, `/lines`, `/gaps`, `/recordings` and `/report` |
 | `projects/{id}/coverage/{view}/explain`, `explain/stop` | Start and stop triage |
 | `projects/{id}/coverage/{view}/gaps/{gap}`, `findings/{id}/review` | Classify a gap, accept or reject a finding |
+| `projects/{id}/tests`, `tests/list`, `tests/stop`, `tests/{proposal}` | Proposals of the test writer, asking for one, the tests that exist, stopping the agent, approving or rejecting a proposal |
 | `projects/{id}/insights` | Figures of the project |
 | `agents/{token}`, `agents/{token}/{tool}` | The tools of one agent session, and calling one |
 
@@ -230,7 +233,7 @@ The server listens on 127.0.0.1. `security.py` also refuses requests with anothe
 | A figure | A function in `insights/` with its counts, its type in `lib/api.ts`, a tile, and its definition in the feature document |
 | A route | The module in `api/` for its area. Put calculations elsewhere |
 | A step of a run | `steps.py`, the code that starts it, the simulated run, and the parts in `ui/src/lib/harness.ts` |
-| A gap category | `CHOSEN` and `TITLES` in `gaps.py`, `ui/src/lib/categories.json`, and the triage skill |
+| A gap category | `CHOSEN` and `TITLES` in `gaps.py`, `ui/src/lib/categories.json`, `TESTABLE` in `testwriter.py` and `causes.ts`, and the triage skill |
 | An agent | An `Agent` with its tools, a skill, and a class with a method per tool that checks the answer. Run it with `Agents.session()` |
 | Another model API | A backend, see [the agent layer](#the-agent-layer) |
 | A page | `app/navigation.ts`, a feature folder, and the switch in `App.tsx` |
