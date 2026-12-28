@@ -21,7 +21,7 @@ const summary: CoverageSummary = {
   open_gaps: 1,
   to_review: 0,
   cores: { F: 'complete' },
-  why: { overlay: 0, recording: 0 },
+  why: { overlay: 0, recording: 0, no_state: 0 },
   runs: [],
 }
 const finding: Finding = {

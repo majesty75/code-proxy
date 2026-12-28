@@ -10,15 +10,16 @@ total. Every line has exactly one state: hit, partial, missed or unknown. "misse
 a complete recording on every core in view. Without it the line is unknown.
 """
 
-from .blocks import FULL, NEVER, PARTIAL, Block, CoverageError, Result, join, pack, unpack
-from .export import read_export
-from .locate import find_source
+from .blocks import FULL, NEVER, NO_STATE, PARTIAL, Block, CoverageError, Result, join, pack, unpack
+from .export import only_data, read_export
+from .locate import find_source, moved
 from .merge import Merged
 from .service import Coverage
 
 __all__ = [
     "FULL",
     "NEVER",
+    "NO_STATE",
     "PARTIAL",
     "Block",
     "Coverage",
@@ -27,6 +28,8 @@ __all__ = [
     "Result",
     "find_source",
     "join",
+    "moved",
+    "only_data",
     "pack",
     "read_export",
     "unpack",

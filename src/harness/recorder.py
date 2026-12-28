@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .board import DATA, Board, Process
 from .configuration import Settings
-from .coverage import Coverage, CoverageError
+from .coverage import Coverage, CoverageError, moved
 from .insights.evidence import closures
 from .runner import Run, StepFailed, Stopped
 from .telemetry import Samples
@@ -87,15 +87,17 @@ class Recorder:
         coverage: Coverage,
         axf_is_read: Callable[[str], bool],
         imported: Callable[[], None],
+        source: Callable[[int], Path],
     ):
         """file: finds a file of a project by its kind and hash. axf_is_read: the AXF has been analysed.
-        imported: called when the coverage store has changed."""
+        imported: called when the coverage store has changed. source: the firmware source folder of a project."""
         self._folder, self._file, self._coverage = folder, file, coverage
-        self._axf_is_read, self._imported = axf_is_read, imported
+        self._axf_is_read, self._imported, self._source = axf_is_read, imported, source
         self._powerview = None  # The process that the last run started.
 
     def __call__(self, run: Run) -> str:
-        recording = Recording(run, self._file, self._coverage, self._axf_is_read, self._imported)
+        source = self._source(run.project_id)
+        recording = Recording(run, self._file, self._coverage, self._axf_is_read, self._imported, source)
         try:
             recording.make_folder(self._folder)
             with recording.board_time():
@@ -121,9 +123,15 @@ class Recorder:
 
 class Recording:
     def __init__(
-        self, run: Run, file: Callable, coverage: Coverage, axf_is_read: Callable, imported: Callable
+        self,
+        run: Run,
+        file: Callable,
+        coverage: Coverage,
+        axf_is_read: Callable,
+        imported: Callable,
+        source: Path,
     ):
-        self.run = run
+        self.run, self.source = run, source
         self._coverage, self._axf_is_read, self._imported = coverage, axf_is_read, imported
         hashes = run.inputs["hashes"]
         self.driver, self.tester, self.axf = (
@@ -385,13 +393,44 @@ class Recording:
 
     def _check_source(self, burst: dict) -> None:
         """Do recorded addresses lead to source files on this PC? Library code may have none, so one is enough."""
+        checked, seen, missing = self._sources(burst["records"])
+        folders = None
+        if missing and not seen:
+            # The AXF holds the paths of the build PC. The project knows where the same files are here.
+            folders = next((f for name in dict.fromkeys(missing) if (f := moved(self.source, name))), None)
+        if folders:
+            self.say(f"The source was built in {folders[0]}. On this PC it is in {folders[1]}")
+            try:
+                self.trace32.cmd('sYmbol.SourcePATH.Translate "{}" "{}"'.format(*folders))
+                self.trace32.cmd("sYmbol.SourceRELOAD")
+                checked, seen, missing = self._sources(burst["records"])
+            except Refused as error:
+                self.say(f"TRACE32 did not take the source folder: {error}")
+        burst |= {"source_checked": checked, "source_seen": seen}
+        self.run.report(burst=burst)
+        if not checked:
+            raise StepFailed("Burst check: no record has a program address, so the trace cannot be decoded")
+        if not seen and folders:
+            # The symbols are right, because the project has the file. The coverage does not need TRACE32 to show it.
+            self.say("TRACE32 still does not show the source. The harness finds it, so the run goes on")
+            return
+        if not seen:
+            raise StepFailed(
+                f"Burst check: TRACE32 names the source file {missing[0]}, but it is neither there nor in the firmware source folder of the project. Check the folder in Project setup"
+                if missing
+                else "Burst check: TRACE32 knows no source for the recorded code. Check that the CMM script loads the AXF with symbols"
+            )
+        self.say(f"source found for {seen} of {checked} checked addresses")
+
+    def _sources(self, count: int) -> tuple[int, int, list[str]]:
+        """Of some recorded addresses: how many there are, how many have a source file here, and the paths that do not."""
         t32 = self.trace32
-        first, count = int(t32.ask("Trace.FIRST()")), burst["records"]
+        first = int(t32.ask("Trace.FIRST()"))
         spread = [first + count * i // SAMPLES for i in range(SAMPLES)]
         # Not every record carries an address, so a dense stretch follows the spread one.
         dense = range(first + count // 2, first + min(count, count // 2 + 5 * SAMPLES))
         checked = seen = 0
-        missing = ""
+        missing = []
         for record in dict.fromkeys([*spread, *dense]):
             if checked >= SAMPLES or (seen and record not in spread):
                 break
@@ -402,19 +441,9 @@ class Recording:
             name = str(t32.ask_or("", f"sYmbol.SOURCEFILE({address})"))
             if source_file(name):
                 seen += 1
-            else:
-                missing = missing or name
-        burst |= {"source_checked": checked, "source_seen": seen}
-        self.run.report(burst=burst)
-        if not checked:
-            raise StepFailed("Burst check: no record has a program address, so the trace cannot be decoded")
-        if not seen:
-            raise StepFailed(
-                f"Burst check: TRACE32 names the source file {missing}, but it does not exist on this PC. Set the source path in the CMM script"
-                if missing
-                else "Burst check: TRACE32 knows no source for the recorded code. Check that the CMM script loads the AXF with symbols"
-            )
-        self.say(f"source found for {seen} of {checked} checked addresses")
+            elif name:
+                missing.append(name)
+        return checked, seen, missing
 
     # Step 10: the recording
 

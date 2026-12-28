@@ -3,7 +3,7 @@
 from collections import Counter, defaultdict
 
 from .. import gaps
-from .blocks import FULL, Block, Result, join, unpack
+from .blocks import FULL, NO_STATE, Block, Result, join, unpack
 
 STATES = ("hit", "partial", "missed", "unknown")
 
@@ -41,7 +41,10 @@ class Merged:
         seen: set[tuple] = set()
         for run in runs:
             results = unpack(run["results"])
-            ran = [i for i, r in enumerate(results) if r.state]
+            ran = [i for i, r in enumerate(results) if r.ran]
+            for i, r in enumerate(results):
+                if r.state == NO_STATE:
+                    self.best[i] = join(self.best[i], r, blocks[i].branches)
             ways, better = 0, False
             for i in ran:
                 before = self.best[i]
@@ -61,6 +64,7 @@ class Merged:
                 | {"hits": len(hits), "new": len(hits - seen), "new_ways": ways, "adds": better, "only": 0}
             )
             seen |= hits
+        no_state = {i for i, r in enumerate(self.best) if r.state == NO_STATE}
         # Recordings that reached a line.
         self.reached = {
             key: {run for i in found if not self.unsure[i] for run in ran_in[i]}
@@ -74,11 +78,12 @@ class Merged:
         self.why: dict[tuple, str] = {}
         self.modules: dict[str, dict[tuple[str, int], list[tuple]]] = defaultdict(lambda: defaultdict(list))
         for key, found in self.lines.items():
-            sure = [self.best[i].state for i in found if not self.unsure[i]]
+            sure = [self.best[i].state for i in found if not self.unsure[i] and i not in no_state]
             if any(sure):
                 self.state[key] = "hit" if len(sure) == len(found) and min(sure) == FULL else "partial"
             elif len(sure) < len(found):
-                self.state[key], self.why[key] = "unknown", "overlay"
+                overlay = any(self.unsure[i] for i in found)
+                self.state[key], self.why[key] = "unknown", "overlay" if overlay else "no_state"
             elif proven:
                 self.state[key] = "missed"
             else:
@@ -104,7 +109,8 @@ class Merged:
         if self.state[key] == "missed":
             finding = findings.get(self.gap_of[key])
             return finding["category"] if finding else gaps.OPEN
-        return {"overlay": gaps.OVERLAY, "recording": self.unproven}.get(self.why.get(key, ""), "")
+        causes = {"overlay": gaps.OVERLAY, "recording": self.unproven, "no_state": gaps.UNRELIABLE}
+        return causes.get(self.why.get(key, ""), "")
 
     def numbers(self, keys: list[tuple], findings: dict[str, dict]) -> dict:
         """Lines per state and per cause, and how many ways of the conditional branches were seen."""
@@ -124,6 +130,8 @@ class Merged:
         """What is missing on a line, in words. Empty when nothing is."""
         if self.why.get(key) == "overlay":
             return "Unknown: shares addresses with another overlay"
+        if self.why.get(key) == "no_state":
+            return "Unknown: TRACE32 does not say whether it ran"
         if self.why.get(key) == "recording":
             return "Did not run, but there is no complete recording yet"
         if self.state[key] == "missed":

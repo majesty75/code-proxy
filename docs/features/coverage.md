@@ -8,7 +8,7 @@ A run adds its coverage by itself. To add a recording made by hand, import a TRA
 
 Switch on **Full capture with no trace errors or overflow** only when the whole test was recorded without flow errors or FIFO overflows. Otherwise the recording only adds hits and proves no miss.
 
-An export is refused when it was already imported for this core, or when it lists different code than earlier exports of the same AXF. Line entries without any code have no coverage state in TRACE32 and are left out.
+An export is refused when it was already imported for this core, or when it lists different code than earlier exports of the same AXF. TRACE32 gives no coverage state for a few entries. Entries without code, such as the jump table of a `switch`, are left out. The others stay unknown.
 
 ## Line states
 
@@ -17,7 +17,7 @@ An export is refused when it was already imported for this core, or when it list
 | Ran | All code of the line ran |
 | Partly ran | Some of its code ran |
 | Missed | Nothing ran, and every core of the view has a complete recording |
-| Unknown | No complete recording yet, or an overlay that shares its addresses |
+| Unknown | No complete recording yet, an overlay that shares its addresses, or TRACE32 gives no state |
 
 Unknown lines stay in the total. Leaving them out would make coverage look better than it is.
 

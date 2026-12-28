@@ -44,7 +44,7 @@ If any step fails, stop, report the failing step with its output, and do not sta
    - Confirm that the recording holds at least 100 records.
    - Confirm that it contains zero flow errors: `Trace.Find FLOWERROR /ALL` with `FOUND.COUNT()` for the exact number, and `Trace.FLOW.ERRORS()`, which also counts hard errors.
    - Confirm that no FIFO overflow occurred: `Trace.Find FIFOFULL /ALL`.
-   - Confirm that `Trace.List` can show source code. The code takes about 40 recorded addresses, asks TRACE32 for the source file of each, and needs at least one that exists on this PC. This proves that symbols and source paths are loaded correctly.
+   - Confirm that `Trace.List` can show source code. The code takes about 40 recorded addresses, asks TRACE32 for the source file of each, and needs at least one that exists on this PC. For paths of the build PC, it first tells TRACE32 to use the firmware source folder of the project (`sYmbol.SourcePATH.Translate`). If TRACE32 still shows no source but the project has the file, the run goes on. This proves that symbols and source paths are loaded correctly.
    - If any check fails, stop and report it. Do not run the test case.
 10. **Record the test case** — Clear the burst recording and arm again. Start recording on the selected core, then run the user's test command in `/data` through ADB. Stop recording when the test finishes. The default timeout is 3 hours; `0` disables it. If the timeout expires, kill the tester process on the board and stop the recording. **Stop** does the same. The recorded part is still exported and merged, but only its hits count. Save the tester output, its outcome and the capture.
 

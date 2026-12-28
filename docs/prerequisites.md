@@ -95,7 +95,7 @@ The script of a core must do the following without help:
 2. Set up ETM, the trace port and PowerTrace. Use STREAM mode for recordings that do not fit into the trace memory.
 3. Load the symbols of the same AXF that is in the project.
 4. Load the program code into the TRACE32 virtual memory. The trace is checked while the core runs, and TRACE32 then may not be able to read the code from the board. `/PlusVM` also writes to the target, so do not use it where the firmware must stay untouched. `/VM` only fills the virtual memory.
-5. Set the source path if the source is not in the folder it was built in. TRACE32 must find the source files on this PC.
+5. Load the symbols with their source paths. They may be those of the build PC. The harness then points TRACE32 to the firmware source folder of the project.
 
 It must not:
 

@@ -174,7 +174,13 @@ export function Coverage({ project: p, review, job, version, go, initial }: Prop
               <Metric
                 label="Unknown lines"
                 value={s.unknown}
-                detail={s.why.overlay + ' overlay · ' + s.why.recording + ' recording'}
+                detail={
+                  s.why.overlay +
+                  ' overlay · ' +
+                  s.why.recording +
+                  ' recording' +
+                  (s.why.no_state ? ' · ' + s.why.no_state + ' without a state' : '')
+                }
               />
             </div>
             {review ? (

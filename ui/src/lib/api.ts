@@ -528,7 +528,7 @@ export interface CoverageSummary extends Numbers {
   /** Per core in view: was any recording of it complete? */
   cores: Partial<Record<Core, 'complete' | 'partial' | 'none'>>
   /** Why lines are unknown. */
-  why: { overlay: number; recording: number }
+  why: { overlay: number; recording: number; no_state: number }
   /** Newest first. */
   runs: Recording[]
 }

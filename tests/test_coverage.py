@@ -1,22 +1,26 @@
 import re
 
 import pytest
-from test_app import add_project, client, prepared
+from test_app import FIXTURES, add_project, client, prepared
 
 from harness.coverage import (
     FULL,
     NEVER,
+    NO_STATE,
     PARTIAL,
     CoverageError,
     Result,
     find_source,
     join,
+    moved,
+    only_data,
     pack,
     read_export,
     unpack,
 )
 from harness.store import Store
 
+SAMPLE = FIXTURES / "sample_FCore.axf"
 SOURCE = r"D:\build\RELEASE\src\main.cpp"
 # Function, start, end, tree, state, bytes_ok, and branches: ok, taken, not taken, never.
 # The addresses are those of sample_FCore.axf.
@@ -120,7 +124,7 @@ def test_every_line_gets_one_state(c):
     # Lines 1 to 15 have no code. "only exec" means that every instruction ran.
     # Both overlays use 0x23000, so neither the hit nor the miss there is believed.
     assert total(c) == (2, 1, 1, 2)
-    assert summary(c)["why"] == {"overlay": 2, "recording": 0}
+    assert summary(c)["why"] == {"overlay": 2, "recording": 0, "no_state": 0}
 
 
 def test_modules_open_into_functions_and_lines(c):
@@ -251,23 +255,38 @@ def test_unusable_exports_are_refused(c, data, says):
     assert summary(c) is None
 
 
-def test_a_line_without_code_has_no_state(tmp_path):
-    """TRACE32 leaves out the state and the percentages of a line entry with 0 bytes."""
-    empty = (
-        "<line><addrFrom>P:E:20AF8</addrFrom><addrTo>P:E:20AF9</addrTo><tree>main.cpp \\20--20</tree>"
-        f"<srcpath>{SOURCE}</srcpath><ok>0</ok><taken>0</taken><nottaken>0</nottaken><never>0</never>"
-        "<bytes>0</bytes><bytesok>0</bytesok></line>"
-    )
+def without_state(data, state):
+    """TRACE32 leaves out the state and the percentages together."""
+    gone = f'<cov>{state}</cov><exec metric="object">0.000%</exec><branches>-</branches><ok>'
+    assert gone.encode() in data
+    return data.replace(gone.encode(), b"<ok>")
+
+
+def test_a_line_that_trace32_does_not_judge_stays_unknown(c):
+    # Line 18 never ran as far as the first recording knows. The overlay line has no state either.
+    assert add(c, without_state(export(), "never"), complete=True).json()["skipped"] == 0
+    assert total(c) == (2, 1, 0, 3)
+    assert summary(c)["why"] == {"overlay": 2, "recording": 0, "no_state": 1}
+    assert lines(c)[1][18]["state"] == "unknown"
+    # Another recording that saw it run settles it. One that did not see it does not.
+    add(c, export(), complete=True)
+    assert lines(c)[1][18]["state"] == "unknown"
+    add(c, export(with_states("never", "never", "ok", "never", "never", "never")))
+    assert lines(c)[1][18]["state"] == "hit"
+
+
+def test_entries_without_code_are_left_out(tmp_path):
     path = tmp_path / "x.xml"
-    path.write_bytes(export())
-    plain = read_export(path)
-    path.write_bytes(export().replace(b"<line>", f"{empty}<line>".encode(), 1))
-    assert read_export(path) == plain | {"skipped": 1}
-    path.write_bytes(
-        export().replace(b"<line>", f"{empty.replace('<bytes>0', '<bytes>6')}<line>".encode(), 1)
-    )
-    with pytest.raises(CoverageError, match=r"none, for main.cpp .20--20 at P:E:20AF8 with 6 bytes"):
-        read_export(path)
+    path.write_bytes(without_state(export(ROWS[:3]), "never"))
+    blocks = read_export(path)["programs"]["sample_FCore"]["blocks"]
+    assert [b.line for b, r in blocks.items() if r.state == NO_STATE] == [18]
+    axf = SAMPLE.read_bytes()
+    assert only_data(blocks, SAMPLE) == set()
+    data = tmp_path / "data.axf"
+    data.write_bytes(axf.replace(b"\0$t\0", b"\0$d\0"))  # The marker that says code or data starts.
+    assert only_data(blocks, data) == set(blocks)
+    path.write_bytes(path.read_bytes().replace(b"<bytes>12<", b"<bytes>0<"))
+    assert read_export(path)["skipped"] == 1
 
 
 def test_an_export_of_another_build_is_not_merged(c):
@@ -314,6 +333,9 @@ def test_finds_source_by_the_end_of_its_build_path(tmp_path):
     assert find_source(root / "ATL", "D:/x/ATL/Read/a.cpp") == root / "ATL/Read/a.cpp"
     assert find_source(root, "D:/x/Read/b.cpp").samefile(root / "ATL/Read/b.cpp")
     assert find_source(root, "D:/x/Other/a.cpp") is None  # Two candidates.
+    assert moved(root, r"D:\x\ATL\Map\a.cpp") == (r"D:\x", str(root))
+    assert moved(root / "ATL", r"D:\x\ATL\Map\a.cpp") == (r"D:\x", str(root))
+    assert moved(root, r"D:\x\Other\b.cpp") is None  # Only the name is the same.
     assert find_source(root / "ATL", "D:/x/../outside.cpp") is None
 
 

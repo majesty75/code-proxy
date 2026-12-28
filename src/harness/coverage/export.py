@@ -2,11 +2,14 @@
 
 import re
 import xml.etree.ElementTree as ET
+from bisect import bisect_right
+from collections import defaultdict
+from collections.abc import Iterable
 from pathlib import Path
 
 from elftools.elf.elffile import ELFFile
 
-from .blocks import FULL, NEVER, PARTIAL, Block, CoverageError, Result, join
+from .blocks import FULL, NEVER, NO_STATE, PARTIAL, Block, CoverageError, Result, join
 
 # Tags of an address range with the object code metric, from app_code_coverage.pdf. The "exec" tags
 # mean that every instruction ran, and that a conditional branch went only one way.
@@ -55,15 +58,14 @@ def read_export(path: Path) -> dict:
                 span = re.search(r"\\(\d+)(?:--(\d+))?$", text.get("tree", ""))
                 if not span or not text.get("srcpath"):
                     skipped += 1
-                elif "cov" not in text and not int(text.get("bytes") or 0):
+                elif not text.get("cov") and not int(text.get("bytes") or 0):
                     # Without a single byte of code there is nothing to run, so TRACE32 gives no state.
                     skipped += 1
                 else:
                     tag = re.sub(r"[\s_-]", "", text.get("cov", "")).lower()
-                    if tag not in TAGS:
+                    if tag and tag not in TAGS:
                         raise CoverageError(
-                            f"Unknown coverage state in the export: {text.get('cov') or 'none'}, for {text['tree']} "
-                            f"at {text['addrFrom']} with {text.get('bytes') or 0} bytes of code"
+                            f"Unknown coverage state in the export: {text['cov']}, for {text['tree']} at {text['addrFrom']}"
                         )
                     overlay, start = _address(text["addrFrom"])
                     # A range such as 1--339 also takes in the lines without code before 339.
@@ -75,7 +77,7 @@ def read_export(path: Path) -> dict:
                             text["srcpath"].replace("\\", "/"),
                             int(span[2] or span[1]),
                             Result(
-                                TAGS[tag],
+                                TAGS[tag] if tag else NO_STATE,
                                 *(int(text.get(k) or 0) for k in ("bytesok", "ok", "taken", "nottaken")),
                             ),
                             int(text.get("bytes") or 0),
@@ -130,6 +132,33 @@ def function_starts(path: Path) -> set[int]:
             for s in (symbols.iter_symbols() if symbols else ())
             if s["st_info"]["type"] == "STT_FUNC"
         }
+
+
+def only_data(blocks: Iterable[Block], axf_path: Path) -> set[Block]:
+    """Blocks without an instruction, such as the jump table of a switch. The AXF marks where data and code start."""
+    marks: dict[int, list[tuple[int, bool]]] = defaultdict(
+        list
+    )  # Per section: address, and whether data starts.
+    entries: dict[int, set[int]] = defaultdict(
+        set
+    )  # Sections with a function at an address. Overlays share it.
+    with axf_path.open("rb") as f:
+        symbols = ELFFile(f).get_section_by_name(".symtab")
+        for s in symbols.iter_symbols() if symbols else ():
+            if s.name[:2] in ("$t", "$d", "$a") and s.name[2:3] in ("", "."):
+                marks[s["st_shndx"]].append((s["st_value"], s.name[1] == "d"))
+            elif s["st_info"]["type"] == "STT_FUNC":
+                entries[s["st_value"] & ~1].add(s["st_shndx"])
+    for found in marks.values():
+        found.sort()
+
+    def is_data(section: int, block: Block) -> bool:
+        found = marks[section]
+        first = bisect_right(found, (block.start, True)) - 1
+        last = bisect_right(found, (block.end, True))
+        return first >= 0 and all(data for _, data in found[first:last])
+
+    return {b for b in blocks if entries[b.entry] and all(is_data(s, b) for s in entries[b.entry])}
 
 
 def choose_program(programs: dict[str, dict], axf_path: Path) -> str:

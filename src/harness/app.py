@@ -65,6 +65,7 @@ def build(data: Path, pipeline=None, window=None) -> Services:
         coverage,
         lambda sha256: store.axf(sha256) is not None,
         coverage_changed,
+        lambda project_id: Path(store.project(project_id)["source_root"]),
     )
     demo = getattr(pipeline, "simulated", False)
     agents = Agents(store, data, OpenCode())  # The only place that says what runs the models.

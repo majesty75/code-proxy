@@ -15,8 +15,8 @@ from .. import gaps
 from ..configuration import Settings
 from ..sources import decode
 from ..store import Store
-from .blocks import Block, CoverageError, pack
-from .export import choose_program, read_export
+from .blocks import NO_STATE, Block, CoverageError, pack
+from .export import choose_program, only_data, read_export
 from .locate import find_source
 from .merge import Merged
 
@@ -58,6 +58,10 @@ class Coverage:
         found = read_export(export)
         program = choose_program(found["programs"], axf_path)
         blocks = found["programs"][program]["blocks"]
+        silent = [b for b, result in blocks.items() if result.state == NO_STATE]
+        data = only_data(silent, axf_path) if silent else set()
+        for block in data:
+            del blocks[block]
         layout = sorted(blocks)
         with self._lock:
             if any(
@@ -94,7 +98,7 @@ class Coverage:
                 },
             )
         ignored = sorted(set(found["programs"]) - {program})
-        return {"id": added, "program": program, "ignored": ignored, "skipped": found["skipped"]}
+        return {"id": added, "program": program, "ignored": ignored, "skipped": found["skipped"] + len(data)}
 
     def remove(self, coverage_id: int) -> None:
         with self._lock:
@@ -216,7 +220,11 @@ class Coverage:
         why = list(m.why.values())
         return m.numbers(list(m.lines), self.findings(project_id, axf_sha)) | {
             "cores": m.cores,
-            "why": {"overlay": why.count("overlay"), "recording": why.count("recording")},
+            "why": {
+                "overlay": why.count("overlay"),
+                "recording": why.count("recording"),
+                "no_state": why.count("no_state"),
+            },
             "runs": m.runs[::-1],
         }
 

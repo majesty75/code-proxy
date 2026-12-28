@@ -44,6 +44,7 @@ class PowerView:
         self.arms, self.armed_at, self.state, self.running = 0, 0.0, 0, True
         self.found, self.error, self.area = 0, None, None
         self.script: dict | None = None
+        self.moved: list[str] = []  # Source folder of the build PC, and the one that replaces it.
 
     def log(self, text: str) -> None:
         with open(self.s["log"], "a") as f:
@@ -103,6 +104,8 @@ class PowerView:
             self.state = 0
         elif name == "Trace.Find":
             self.found = self.now("flow_errors" if "FLOWERROR" in rest else "fifo_overflows")
+        elif name == "sYmbol.SourcePATH.Translate":
+            self.moved = re.findall(r'"(.*?)"', rest)
         elif name in ("Break", "Go"):
             self.running = name == "Go"
         elif name == "COVerage.EXPORT.ListLine":
@@ -123,6 +126,7 @@ class PowerView:
             "ISTATistic.ADD",
             "Trace.AutoArm",
             "Trace.AutoInit",
+            "sYmbol.SourceRELOAD",
         ):
             raise Refused("unknown command")
 
@@ -180,7 +184,10 @@ class PowerView:
         if name == "Trace.RECORD.ADDRESS":
             return ADDRESS, "C:0x0" if int(argument.rstrip(".")) % 3 else "P:0x1000"
         if name == "sYmbol.SOURCEFILE":
-            return STRING, self.s["source"] if argument == "P:0x1000" else ""
+            path = self.s["source"] if argument == "P:0x1000" else ""
+            if self.moved and path.startswith(self.moved[0]):
+                path = (self.moved[1] + path.removeprefix(self.moved[0])).replace("\\", "/")
+            return STRING, path
         for known, value in simple.items():
             if known.lower() == name.lower():
                 return value

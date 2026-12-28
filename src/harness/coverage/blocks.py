@@ -6,6 +6,7 @@ from array import array
 from typing import NamedTuple
 
 NEVER, PARTIAL, FULL = 0, 1, 2
+NO_STATE = 3  # TRACE32 lists the code, but does not say whether it ran.
 
 
 class CoverageError(Exception):
@@ -35,14 +36,18 @@ class Result(NamedTuple):
     not_taken: int = 0  # or only the other.
 
     @property
+    def ran(self) -> bool:
+        return self.state in (PARTIAL, FULL)
+
+    @property
     def ways(self) -> int:
         return 2 * self.both + self.taken + self.not_taken
 
 
 def join(a: Result, b: Result, branches: int) -> Result:
-    if not b.state or a == b:
-        return a
-    if not a.state:
+    if not b.ran or a == b:
+        return b if a.state == NEVER else a
+    if not a.ran:
         return b
     if branches == 1:
         taken, not_taken = (

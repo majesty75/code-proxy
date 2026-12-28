@@ -334,7 +334,7 @@ def test_a_board_problem_ends_the_run_before_trace32_starts(lab, broken, step, m
         ({"flow_errors": [3, 0]}, "burst", "3 flow errors"),
         ({"fifo_overflows": [1, 0]}, "burst", "1 FIFO overflows"),
         ({"source": ""}, "burst", "knows no source"),
-        ({"source": r"D:\gone\main.cpp"}, "burst", "does not exist on this PC"),
+        ({"source": r"D:\gone\main.cpp"}, "burst", "in the firmware source folder"),
     ],
 )
 def test_a_trace_problem_ends_the_run_before_the_test(lab, scenario, step, message):
@@ -342,6 +342,18 @@ def test_a_trace_problem_ends_the_run_before_the_test(lab, scenario, step, messa
     assert run["status"] == "failed" and message in run["message"], run["message"]
     assert lab.steps[-1] == {"cmm": "trace32", "arm": "cmm", "burst": "arm"}[step]
     assert (lab.board / "ran").read_text().splitlines() == ["-i tl_init"]
+
+
+def test_the_source_of_the_build_pc_is_found_in_the_project(lab):
+    built = r"D:\build\RELEASE\src\main.cpp"
+    run = lab.record(source=built)
+    assert run["status"] == "done", run["message"]
+    assert rf'sYmbol.SourcePATH.Translate "D:\build\RELEASE" "{FIXTURES}"' in lab.commands
+    assert run["result"]["burst"]["source_seen"] > 0
+    # The coverage does not depend on what TRACE32 can show.
+    run = lab.record(source=built, refuse={"sYmbol.SourcePATH": "unknown command"})
+    assert run["status"] == "done" and run["result"]["burst"]["source_seen"] == 0, run["message"]
+    assert any("The harness finds it" in text for text in lab.texts)
 
 
 def test_the_fifo_check_can_be_off(lab):
