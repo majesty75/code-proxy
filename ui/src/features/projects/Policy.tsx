@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Button, Input, Notice, Panel, Table, Toggle } from '../../components/ui'
 import { type Scores, type Settings } from '../../lib/api'
 import { CAUSES, CHOSEN } from '../../lib/causes'
+import { Swatch } from '../coverage/Categories'
 import { useAction } from '../../lib/async'
 import type { SaveSettings } from './Cores'
 
@@ -140,7 +141,7 @@ export function Policy({
                     })
                   }
                 >
-                  {CAUSES[key].title}
+                  <Swatch mark={key} /> {CAUSES[key].title}
                 </Toggle>
               </td>
               <Ratings

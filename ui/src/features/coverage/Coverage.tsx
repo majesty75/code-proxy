@@ -11,7 +11,7 @@ import {
   Notice,
   Panel,
   Select,
-  Table,
+  SortTable,
   Tabs,
   Toggle,
 } from '../../components/ui'
@@ -19,6 +19,7 @@ import { api, importCoverage, type Job, type Project, type CoverageSummary } fro
 import { useRead, useAction } from '../../lib/async'
 import { share } from '../../lib/run'
 import { readViewFilter, type Navigate } from '../../app/navigation'
+import { CategoryBar, CategoryLegend, Swatch } from './Categories'
 import { Explorer, Queue } from './Explorer'
 import { tokens, noun } from '../runs/metrics'
 import { CAUSES, ALL } from '../../lib/causes'
@@ -31,6 +32,7 @@ type Props = {
   go: Navigate
   initial?: string
 }
+const integrity = (r: CoverageSummary['runs'][number]) => (r.complete ? 'Complete' : 'Hits only')
 const tabs = ['Source', 'Categories', 'Recordings'] as const
 
 export function Coverage({ project: p, review, job, version, go, initial }: Props) {
@@ -39,6 +41,7 @@ export function Coverage({ project: p, review, job, version, go, initial }: Prop
   const link = readViewFilter(initial)
   const [pick, select] = useState(link.view)
   const [tab, change] = useState<(typeof tabs)[number]>('Source')
+  const [cause, filter] = useState('')
   const [adding, add] = useState(false)
   const { pending, error: problem, execute } = useAction()
   const available = Object.keys(p.settings.cores).filter((c) => p.axfs[p.settings.images[c]])
@@ -184,73 +187,115 @@ export function Coverage({ project: p, review, job, version, go, initial }: Prop
               />
             </div>
             {review ? (
-              <Queue {...scope} key={base} target={target} />
+              <Queue {...scope} key={base} target={target} summary={s} />
             ) : (
-              <div>
-                <Tabs label="Coverage details" items={tabs} value={tab} onChange={change} />
-                {tab === 'Source' && <Explorer key={base} {...scope} target={target} />}
-                {tab === 'Categories' && (
-                  <Panel>
-                    <Table columns={['Reason', 'Lines', 'Next step']}>
-                      {ALL.filter((c) => s.causes[c]).map((c) => (
-                        <tr key={c}>
-                          <td>{CAUSES[c].title}</td>
-                          <td>{s.causes[c]}</td>
-                          <td>{CAUSES[c].next}</td>
-                        </tr>
-                      ))}
-                    </Table>
-                  </Panel>
-                )}
-                {tab === 'Recordings' && (
-                  <Panel>
-                    <Table
-                      columns={[
-                        'Recording',
-                        'Core',
-                        'Integrity',
-                        'Reached',
-                        'New lines',
-                        'New directions',
-                        'Unique',
-                        'Action',
-                      ]}
-                    >
-                      {s.runs.map((r) => (
-                        <tr key={r.id}>
-                          <td>
-                            {r.run_id ? (
-                              <button className="link" onClick={() => go(r.run_id!)}>
-                                #{r.run_id} · {r.name}
-                              </button>
-                            ) : (
-                              r.name
-                            )}
-                          </td>
-                          <td>{r.core}</td>
-                          <td>{r.complete ? 'Complete' : 'Hits only'}</td>
-                          <td>{r.hits}</td>
-                          <td>{r.new}</td>
-                          <td>{r.new_ways}</td>
-                          <td>{r.only}</td>
-                          <td>
-                            <Button
-                              disabled={pending}
-                              variant="danger"
-                              onClick={() => {
-                                if (confirm('Remove this recording and recompute coverage?'))
-                                  execute(() => api('DELETE', 'coverage/' + r.id))
-                              }}
-                            >
-                              Remove
-                            </Button>
-                          </td>
-                        </tr>
-                      ))}
-                    </Table>
-                  </Panel>
-                )}
-              </div>
+              <>
+                <Panel
+                  title="Lines by category"
+                  action={
+                    cause && (
+                      <Button variant="link" onClick={() => filter('')}>
+                        Clear filter
+                      </Button>
+                    )
+                  }
+                >
+                  <div className="pad stack">
+                    <CategoryBar row={s} label={'All lines of ' + view} />
+                    <CategoryLegend
+                      row={s}
+                      always={p.settings.triage.allowed}
+                      picked={cause}
+                      pick={(c) => {
+                        filter(c)
+                        change('Source')
+                      }}
+                    />
+                  </div>
+                </Panel>
+                <div>
+                  <Tabs label="Coverage details" items={tabs} value={tab} onChange={change} />
+                  {tab === 'Source' && (
+                    <Explorer key={base} {...scope} target={target} cause={cause} select={filter} />
+                  )}
+                  {tab === 'Categories' && (
+                    <Panel>
+                      <SortTable
+                        columns={[
+                          { title: 'Category', by: (c) => CAUSES[c].title },
+                          { title: 'Lines', by: (c) => s.causes[c] },
+                          { title: 'Share of all lines', by: (c) => s.causes[c] },
+                          { title: 'Next step' },
+                        ]}
+                        rows={ALL.filter((c) => s.causes[c])}
+                      >
+                        {(c) => (
+                          <tr key={c}>
+                            <td>
+                              <span className="key">
+                                <Swatch mark={c} />
+                                {CAUSES[c].title}
+                              </span>
+                            </td>
+                            <td>{s.causes[c]}</td>
+                            <td>{share(s.causes[c] ?? 0, s.hit + s.partial + s.missed + s.unknown)}</td>
+                            <td>{CAUSES[c].next}</td>
+                          </tr>
+                        )}
+                      </SortTable>
+                    </Panel>
+                  )}
+                  {tab === 'Recordings' && (
+                    <Panel>
+                      <SortTable
+                        columns={[
+                          { title: 'Recording', by: (r) => (r.run_id ? '#' + r.run_id + ' ' : '') + r.name },
+                          { title: 'Core', by: (r) => r.core },
+                          { title: 'Integrity', by: integrity },
+                          { title: 'Reached', by: (r) => r.hits },
+                          { title: 'New lines', by: (r) => r.new },
+                          { title: 'New directions', by: (r) => r.new_ways },
+                          { title: 'Unique', by: (r) => r.only },
+                          { title: 'Action' },
+                        ]}
+                        rows={s.runs}
+                      >
+                        {(r) => (
+                          <tr key={r.id}>
+                            <td>
+                              {r.run_id ? (
+                                <button className="link" onClick={() => go(r.run_id!)}>
+                                  #{r.run_id} · {r.name}
+                                </button>
+                              ) : (
+                                r.name
+                              )}
+                            </td>
+                            <td>{r.core}</td>
+                            <td>{integrity(r)}</td>
+                            <td>{r.hits}</td>
+                            <td>{r.new}</td>
+                            <td>{r.new_ways}</td>
+                            <td>{r.only}</td>
+                            <td>
+                              <Button
+                                disabled={pending}
+                                variant="danger"
+                                onClick={() => {
+                                  if (confirm('Remove this recording and recompute coverage?'))
+                                    execute(() => api('DELETE', 'coverage/' + r.id))
+                                }}
+                              >
+                                Remove
+                              </Button>
+                            </td>
+                          </tr>
+                        )}
+                      </SortTable>
+                    </Panel>
+                  )}
+                </div>
+              </>
             )}
           </>
         )}

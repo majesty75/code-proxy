@@ -9,7 +9,7 @@ import threading
 import time
 from collections import Counter, defaultdict
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from .. import gaps
 from ..configuration import Settings
@@ -309,7 +309,10 @@ class Coverage:
         files = defaultdict(list)
         for key in sorted(keys, key=lambda k: k[4]):
             files[key[3]].append(key)
-        own = min((m.blocks[i] for key in keys for i in m.lines[key]), key=lambda b: b.start).file
+        # A function can start with inlined code. So the file that the module is named after comes first.
+        own = next(
+            (f for f in sorted(files) if PureWindowsPath(f).stem.casefold() == module.casefold()), None
+        ) or (min((m.blocks[i] for key in keys for i in m.lines[key]), key=lambda b: b.start).file)
         parts = []
         for file in sorted(files, key=lambda f: (f != own, f)):
             path, text = find_source(root, file), None

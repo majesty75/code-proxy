@@ -524,6 +524,11 @@ export interface Gap {
   whole: boolean
   finding: Finding | null
 }
+/** The files and functions that have gaps. */
+export interface GapPlaces {
+  files: { file: string; gaps: number }[]
+  functions: { module: string; function: string; entry: number; gaps: number }[]
+}
 export interface CoverageSummary extends Numbers {
   /** Per core in view: was any recording of it complete? */
   cores: Partial<Record<Core, 'complete' | 'partial' | 'none'>>

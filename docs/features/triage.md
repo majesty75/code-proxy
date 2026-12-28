@@ -26,7 +26,7 @@ The triage agent reads the source around a missed region and says why no test re
 | Possibly dead code | Ask the code owner |
 | Reason unknown | An engineer looks at it |
 
-Three more states come from the harness and not from the agent: the core was not recorded, there is no complete recording, or an overlay is unclear. A person can use any category, including one that is switched off for the agent.
+Three more states come from the harness and not from the agent: the core was not recorded, there is no complete recording, or an overlay is unclear. The agent does not explain these lines, because they are not proven misses. A person can use any category, including one that is switched off for the agent.
 
 ## Importance
 
@@ -47,7 +47,7 @@ All ratings start at 0. Until you set them, importance says nothing.
 
 ## Run it
 
-Choose **Explain gaps** on the Coverage page for the first 20 gaps, or **Explain function** for one function. Each gap gets a new session. The page shows what the agent is doing and has a Stop button. Findings are saved one by one, so stopping loses nothing.
+Choose **Explain gaps** on the Coverage page for the first gaps, as many as **Gaps per run** says, or **Explain function** for one function. Each gap gets a new session. The page shows what the agent is doing and has a Stop button. Findings are saved one by one, so stopping loses nothing.
 
 A rejected gap is not asked again unless you start triage for its function.
 

@@ -99,6 +99,114 @@ figcaption {
 .key .series-rest {
   box-shadow: inset 0 0 0 1px var(--edge);
 }
+/* One color per category, on every screen. Chosen to stay apart with color blindness, in both themes.
+   Green is for lines that ran. Gray means that the reason is not known. */
+[data-cause='RAN'] {
+  --cause: var(--ok);
+}
+[data-cause='PARTLY'] {
+  --cause: color-mix(in srgb, var(--ok) 45%, var(--bg));
+}
+[data-cause='HOST_TEST_GAP'] {
+  --cause: var(--cat-test);
+}
+[data-cause='STATE_DEPENDENT'] {
+  --cause: var(--cat-state);
+}
+[data-cause='BACKGROUND'] {
+  --cause: var(--cat-background);
+}
+[data-cause='EXPECTED_NOT_OBSERVED'] {
+  --cause: var(--cat-expected);
+}
+[data-cause='ERROR_RECOVERY'] {
+  --cause: var(--cat-error);
+}
+[data-cause='POWER_OR_BOOT'] {
+  --cause: var(--cat-power);
+}
+[data-cause='DEVICE_VARIANT'] {
+  --cause: var(--cat-variant);
+}
+[data-cause='DEAD_CODE_CANDIDATE'] {
+  --cause: var(--cat-dead);
+}
+[data-cause='OPEN'],
+[data-cause='UNKNOWN'] {
+  --cause: var(--muted);
+}
+[data-cause='CORE_UNMEASURED'],
+[data-cause='OVERLAY_UNRESOLVED'],
+[data-cause='TRACE_UNRELIABLE'] {
+  --cause: var(--edge);
+}
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex: none;
+}
+.swatch,
+.track [data-cause] {
+  background: var(--cause);
+}
+/* Looked at, and still not known. */
+.swatch[data-cause='UNKNOWN'],
+.track [data-cause='UNKNOWN'] {
+  background: repeating-linear-gradient(135deg, var(--cause) 0 2px, var(--bg) 2px 4px);
+}
+h3 > .swatch {
+  margin-right: 6px;
+}
+tr[data-cause] > td:first-child {
+  min-width: 190px;
+  box-shadow: inset 3px 0 var(--cause);
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.legend .key {
+  padding: 4px 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+.legend button.key {
+  border-color: var(--line);
+}
+.legend button.key:hover {
+  background: var(--hover);
+}
+.legend [aria-pressed='true'] {
+  background: var(--tint);
+  border-color: var(--accent);
+}
+.legend .none {
+  opacity: 0.62;
+}
+.mini > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 130px;
+}
+.mini .track {
+  flex: 1;
+}
+.mini .track {
+  height: 9px;
+}
+td .key {
+  white-space: nowrap;
+}
+td .key small {
+  display: inline;
+}
 .stacked,
 .bars {
   display: grid;

@@ -1,12 +1,37 @@
 import { noun } from '../runs/metrics'
 import { useState } from 'react'
 import { Badge, Button, Empty, Input, Notice, Panel, Select, Toggle } from '../../components/ui'
-import { api, type FunctionPart, type Gap, type Reached } from '../../lib/api'
+import { api, type Cause, type FunctionPart, type Gap, type Reached } from '../../lib/api'
 import { useRead, useAction } from '../../lib/async'
 import { CAUSES, CHOSEN } from '../../lib/causes'
+import { CategoryBar, CategoryLegend, Swatch } from './Categories'
 
 export type SymbolRef = { module: string; function: string; entry: number }
 type Scope = { base: string; version: number }
+type Line = FunctionPart['lines'][number]
+/** The lines of a function per state and category. */
+function tally(parts: FunctionPart[]) {
+  const found = { hit: 0, partial: 0, causes: {} as Partial<Record<Cause, number>> }
+  for (const l of parts.flatMap((p) => p.lines)) {
+    if (l.state === 'hit' || l.state === 'partial') found[l.state]++
+    else if (l.cause) found.causes[l.cause] = (found.causes[l.cause] ?? 0) + 1
+  }
+  return found
+}
+
+function SourceLine({ line: l, gaps }: { line: Line; gaps: Gap[] }) {
+  const why = l.cause && gaps.find((g) => g.lines.includes(l.line))?.finding?.summary
+  const hint = [why || (l.cause && l.gap), l.runs?.length && 'Recordings ' + l.runs.join(', ')]
+  const mark = l.cause || (l.state === 'hit' ? 'RAN' : l.state === 'partial' ? 'PARTLY' : undefined)
+  return (
+    <div className={l.state} data-cause={mark} title={hint.filter(Boolean).join('\n') || undefined}>
+      <span>{l.line}</span>
+      <code>{l.text}</code>
+      <small>{l.cause ? CAUSES[l.cause].title : [l.state, l.gap].filter(Boolean).join(' · ')}</small>
+    </div>
+  )
+}
+
 export function Evidence({
   base,
   version,
@@ -23,12 +48,19 @@ export function Evidence({
   const parts = useRead<FunctionPart[]>(base + '/lines?' + query, version)
   const reached = useRead<Reached[]>(base + '/recordings?' + query, version)
   const { pending, error, execute } = useAction()
+  const gaps = parts.data?.flatMap((part) => part.gaps) ?? []
+  const shown = only
+    ? parts.data
+        ?.map((part) => ({ ...part, lines: part.lines.filter((l) => l.gap) }))
+        .filter((part) => part.lines.length)
+    : parts.data
+  const unknown = parts.data?.some((part) => part.lines.some((l) => l.state === 'unknown'))
   return (
     <Panel
       title={symbol.function || 'Outside functions'}
       action={
         <Button
-          disabled={busy || pending}
+          disabled={busy || pending || !gaps.some((g) => !g.finding)}
           onClick={() => execute(() => api('POST', base + '/explain', { ...symbol, limit: 200 }))}
         >
           Explain function
@@ -37,6 +69,11 @@ export function Evidence({
     >
       <div className="pad stack">
         <Notice>{error || parts.error || reached.error}</Notice>
+        {parts.data && !gaps.length && unknown && (
+          <p className="sub">
+            No gap to explain yet. A line that did not run is a gap only after a complete recording.
+          </p>
+        )}
         <div className="between">
           <details>
             <summary>{noun(reached.data?.length ?? 0, 'recording')} reached this function</summary>
@@ -50,7 +87,13 @@ export function Evidence({
             Only gaps
           </Toggle>
         </div>
-        {parts.data?.map((part, i) => (
+        {parts.data && (
+          <>
+            <CategoryBar row={tally(parts.data)} label="Lines of this function" />
+            <CategoryLegend row={tally(parts.data)} />
+          </>
+        )}
+        {shown?.map((part, i) => (
           <div className="stack" key={i}>
             <code>
               {!part.own && 'Inlined · '}
@@ -62,21 +105,9 @@ export function Evidence({
               </p>
             )}
             <div className="source scroll">
-              {part.lines
-                .filter((l) => !only || l.gap)
-                .map((l) => (
-                  <div
-                    className={l.state}
-                    key={l.line}
-                    title={l.runs?.length ? 'Recordings ' + l.runs.join(', ') : undefined}
-                  >
-                    <span>{l.line}</span>
-                    <code>{l.text}</code>
-                    <small>
-                      {l.state} {l.gap && l.gap !== 'Never ran' ? l.gap : ''}
-                    </small>
-                  </div>
-                ))}
+              {part.lines.map((l) => (
+                <SourceLine key={l.line} line={l} gaps={part.gaps} />
+              ))}
             </div>
             {part.gaps
               .filter((g) => !gapId || g.id === gapId)
@@ -105,8 +136,8 @@ function Decision({ gap, base }: { gap: Gap; base: string }) {
     <div className="decision stack">
       <div className="between">
         <h3>
-          {gap.lines.length > 1 ? 'Lines' : 'Line'} {gap.lines.join(', ')} ·{' '}
-          {CAUSES[f?.category ?? 'OPEN'].title}
+          <Swatch mark={f?.category ?? 'OPEN'} /> {gap.lines.length > 1 ? 'Lines' : 'Line'}{' '}
+          {gap.lines.join(', ')} · {CAUSES[f?.category ?? 'OPEN'].title}
         </h3>
         {f && (
           <Badge>

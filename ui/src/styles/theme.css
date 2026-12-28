@@ -19,6 +19,14 @@
   --series-2: #00906b;
   --series-3: #c4730a;
   --series-4: #c2458f;
+  --cat-test: #1181fe;
+  --cat-state: #622cb6;
+  --cat-background: #46c0fb;
+  --cat-expected: #c7b50a;
+  --cat-error: #a6080f;
+  --cat-power: #bf4cc4;
+  --cat-variant: #b27617;
+  --cat-dead: #fe88ba;
   --mono: 'JetBrains Mono Variable', monospace;
   font:
     14px/1.48 'Geist Variable',
@@ -48,6 +56,14 @@
   --series-2: #1fa27d;
   --series-3: #c4801f;
   --series-4: #cf5a9c;
+  --cat-test: #3c90fd;
+  --cat-state: #7342cb;
+  --cat-background: #076c94;
+  --cat-expected: #b0a102;
+  --cat-error: #d5665b;
+  --cat-power: #c861cc;
+  --cat-variant: #885700;
+  --cat-dead: #b4126c;
 }
 * {
   box-sizing: border-box;
@@ -399,6 +415,31 @@ th {
   color: var(--muted);
   background: var(--surface);
   white-space: nowrap;
+}
+.sort {
+  position: relative;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+/* In the space between two columns, so that it takes no width. */
+.sort svg {
+  position: absolute;
+  left: calc(100% + 3px);
+  top: calc(50% - 6.5px);
+  width: 13px;
+  height: 13px;
+  opacity: 0.45;
+}
+.sort:hover,
+[aria-sort] .sort {
+  color: var(--text);
+}
+[aria-sort] .sort svg {
+  opacity: 1;
 }
 th:first-child {
   border-top-left-radius: 9px;

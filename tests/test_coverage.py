@@ -165,8 +165,20 @@ def test_modules_open_into_functions_and_lines(c):
     )
 
 
+def test_a_function_that_starts_with_inlined_code_keeps_its_own_file(c):
+    header = SOURCE.replace("main.cpp", "Power.h")
+    add(c, export().replace(SOURCE.encode(), header.encode(), 1))
+    parts = get(c, "F/lines", module="main", function="Reset_Handler()", entry=0x1000)
+    assert [(part["file"].rsplit("/")[-1], part["own"]) for part in parts] == [
+        ("main.cpp", True),
+        ("Power.h", False),
+    ]
+
+
 def test_a_miss_needs_a_complete_recording(c):
     add(c, export())
+    answer = c.post(f"/api/projects/{c.project}/coverage/F/explain", json={})
+    assert answer.status_code == 422 and "only after a complete recording" in answer.json()["detail"]
     assert (total(c), summary(c)["why"]["recording"], summary(c)["cores"]) == (
         (2, 1, 0, 3),
         1,

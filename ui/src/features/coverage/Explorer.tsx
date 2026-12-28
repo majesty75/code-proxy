@@ -1,48 +1,55 @@
 import { useState } from 'react'
-import { Button, Empty, Notice, Panel, Table } from '../../components/ui'
-import { type Gap, type ModuleRow, type FunctionRow, type Numbers } from '../../lib/api'
+import { Button, Empty, Notice, Panel, SortTable, type Column } from '../../components/ui'
+import { type Gap, type GapPlaces, type ModuleRow, type FunctionRow, type Numbers } from '../../lib/api'
 import { useRead } from '../../lib/async'
-import { ALL, CAUSES } from '../../lib/causes'
-import { noun } from '../runs/metrics'
+import { ALL, CAUSES, mainCause } from '../../lib/causes'
+import { count, noun } from '../runs/metrics'
 import { share } from '../../lib/run'
 import type { Target } from '../../app/navigation'
+import { CategoryBar, MainCause, Swatch } from './Categories'
 import { Evidence, type SymbolRef } from './Evidence'
+import { PlacePicker } from './PlacePicker'
 
 type Scope = { base: string; version: number; busy: boolean }
 /** target: what a link from another page points to. */
 type Props = Scope & { target?: Target }
 
 type QueueRow = Gap & SymbolRef & { importance: number | null }
-export function Queue({ target, ...scope }: Props) {
+export function Queue({ target, summary, ...scope }: Props & { summary: Numbers }) {
   const [offset, skip] = useState(0)
   const [filter, choose] = useState('')
-  const [q, search] = useState('')
+  const [place, find] = useState('')
   const [id, pick] = useState(target?.gap ?? '')
   const query = new URLSearchParams({
     priority: 'true',
     offset: String(offset),
     limit: '25',
-    q,
     review: String(filter === 'review'),
     unexplained: String(filter === 'open'),
   })
   const { data, error } = useRead<{ eligible: number; gaps: QueueRow[] }>(
-    scope.base + '/gaps?' + query,
+    scope.base + '/gaps?' + query + (place && '&' + place),
     scope.version,
   )
+  const places = useRead<GapPlaces>(scope.base + '/gaps/places', scope.version)
   // The gap of a link can be on another page of the queue.
   const linked = target?.gap === id ? target : undefined
   const selected = data?.gaps.find((g) => g.id === id) ?? (linked && { ...linked, id }) ?? data?.gaps[0]
+  const nothing = summary.gaps
+    ? 'No gaps in this selection.'
+    : summary.unknown
+      ? 'No gaps yet. A line that did not run is a gap only after a complete recording.'
+      : 'No gaps. All lines ran.'
   return (
     <div className="stack">
       <div className="row">
-        <input
-          aria-label="Find a gap"
-          placeholder="Enter function or file"
-          value={q}
-          onChange={(e) => {
-            search(e.target.value)
+        <PlacePicker
+          places={places.data}
+          value={place}
+          pick={(query) => {
+            find(query)
             skip(0)
+            pick('')
           }}
         />
         <select
@@ -58,10 +65,10 @@ export function Queue({ target, ...scope }: Props) {
           <option value="open">Unexplained</option>
         </select>
       </div>
-      <Notice>{error}</Notice>
+      <Notice>{error || places.error}</Notice>
       <div className="split queue">
         <Panel title="Review queue" action={<small>{noun(data?.eligible ?? 0, 'gap')}</small>}>
-          {data && !data.gaps.length && <Empty>No gaps in this selection.</Empty>}
+          {data && !data.gaps.length && <Empty>{nothing}</Empty>}
           {data?.gaps.map((g) => (
             <button
               key={g.id}
@@ -76,7 +83,8 @@ export function Queue({ target, ...scope }: Props) {
               <small>
                 {g.module} · {g.lines.length > 1 ? 'lines' : 'line'} {g.lines.join(', ')}
               </small>
-              <span>
+              <span className="key">
+                <Swatch mark={g.finding?.category ?? 'OPEN'} />
                 {CAUSES[g.finding?.category ?? 'OPEN'].title}
                 {g.finding?.to_review && ' · Review'}
               </span>
@@ -106,10 +114,39 @@ export function Queue({ target, ...scope }: Props) {
   )
 }
 
-function Cells({ row: r }: { row: Numbers }) {
+const total = (r: Numbers) => r.hit + r.partial + r.missed + r.unknown
+const ratio = (part: number, whole: number) => (whole ? part / whole : null)
+/** The columns after the name. Cells shows them in the same order. */
+const figures: Column<Numbers>[] = [
+  {
+    title: 'Main reason',
+    by: (r) => {
+      const main = mainCause(r.causes)
+      return main && CAUSES[main.cause].title
+    },
+  },
+  { title: 'Lines', by: total },
+  { title: 'Reached', by: (r) => ratio(r.hit + r.partial, total(r)) },
+  { title: 'Hit', by: (r) => r.hit },
+  { title: 'Partial', by: (r) => r.partial },
+  { title: 'Missed', by: (r) => r.missed },
+  { title: 'Unknown', by: (r) => r.unknown },
+  { title: 'Branches', by: (r) => ratio(r.ways_seen, r.ways) },
+  { title: 'Review', by: (r) => r.to_review },
+]
+function Cells({ row: r, name }: { row: Numbers; name: string }) {
   return (
     <>
-      <td>{share(r.hit + r.partial, r.hit + r.partial + r.missed + r.unknown)}</td>
+      <td>
+        <MainCause causes={r.causes} />
+      </td>
+      <td className="mini">
+        <div>
+          <CategoryBar row={r} label={'Lines of ' + name} />
+          {count(total(r))}
+        </div>
+      </td>
+      <td>{share(r.hit + r.partial, total(r))}</td>
       <td>{r.hit}</td>
       <td>{r.partial}</td>
       <td>{r.missed}</td>
@@ -119,11 +156,16 @@ function Cells({ row: r }: { row: Numbers }) {
     </>
   )
 }
-export function Explorer({ target, ...scope }: Props) {
+/** cause: the category that the lists are filtered by. */
+export function Explorer({
+  target,
+  cause,
+  select,
+  ...scope
+}: Props & { cause: string; select: (cause: string) => void }) {
   const [module, open] = useState(target?.module)
   const [symbol, pick] = useState<SymbolRef | undefined>(target)
   const [q, search] = useState('')
-  const [cause, select] = useState('')
   const query = new URLSearchParams({ q, cause })
   const modules = useRead<ModuleRow[]>(module === undefined ? scope.base + '?' + query : null, scope.version)
   const functions = useRead<FunctionRow[]>(
@@ -180,43 +222,36 @@ export function Explorer({ target, ...scope }: Props) {
         {rows.data && !rows.data.length ? (
           <Empty>No matches</Empty>
         ) : (
-          <Table
-            columns={[
-              module === undefined ? 'Module' : 'Function',
-              'Reached',
-              'Hit',
-              'Partial',
-              'Missed',
-              'Unknown',
-              'Branches',
-              'Review',
-            ]}
+          <SortTable<ModuleRow | FunctionRow>
+            columns={[{ title: module === undefined ? 'Module' : 'Function', by: (r) => r.name }, ...figures]}
+            rows={rows.data ?? []}
           >
-            {module === undefined
-              ? modules.data?.map((m) => (
-                  <tr key={m.name}>
-                    <td>
-                      <button className="link" onClick={() => open(m.name)}>
-                        {m.name || 'Outside modules'} · {m.functions}
-                      </button>
-                    </td>
-                    <Cells row={m} />
-                  </tr>
-                ))
-              : functions.data?.map((f) => (
-                  <tr key={f.name + f.entry}>
-                    <td>
-                      <button
-                        className="link mono"
-                        onClick={() => pick({ module, function: f.name, entry: f.entry })}
-                      >
-                        {f.name || 'Outside functions'}
-                      </button>
-                    </td>
-                    <Cells row={f} />
-                  </tr>
-                ))}
-          </Table>
+            {(r) => (
+              <tr
+                key={'entry' in r ? r.name + r.entry : r.name}
+                data-cause={mainCause(r.causes)?.cause ?? 'RAN'}
+              >
+                <td>
+                  {'entry' in r ? (
+                    <button
+                      className="link mono"
+                      onClick={() => pick({ module: module ?? '', function: r.name, entry: r.entry })}
+                    >
+                      {r.name || 'Outside functions'}
+                    </button>
+                  ) : (
+                    <button className="link" onClick={() => open(r.name)}>
+                      {r.name || 'Outside modules'} · {r.functions}
+                    </button>
+                  )}
+                </td>
+                <Cells
+                  row={r}
+                  name={r.name || ('entry' in r ? 'code outside functions' : 'code outside modules')}
+                />
+              </tr>
+            )}
+          </SortTable>
         )}
       </Panel>
       {symbol && <Evidence {...scope} symbol={symbol} />}

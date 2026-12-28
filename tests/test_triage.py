@@ -118,6 +118,16 @@ def test_missed_lines_become_ranked_gaps(c):
     assert get(c, "F/gaps", limit=1)["total"] == 3 and len(gaps(c, limit=1)) == 1
 
 
+def test_gaps_are_found_by_file_and_function(c):
+    places = get(c, "F/gaps/places")
+    assert [(f["function"], f["gaps"]) for f in places["functions"]] == [("cold(int)", 1), ("hot(int)", 2)]
+    (file,) = places["files"]
+    assert file["gaps"] == 3 == len(gaps(c, file=file["file"]))
+    hot = {k: v for k, v in places["functions"][1].items() if k != "gaps"}
+    assert [g["lines"] for g in gaps(c, **hot)] == [[7, 8], [12]]
+    assert gaps(c, **hot | {"entry": 1}) == [] == gaps(c, file="main")
+
+
 def test_a_person_explains_a_gap(c):
     first, second, third = (g["id"] for g in gaps(c))
     assert choose(c, first, "HOST_TEST_GAP", " Needs a big x ").status_code == 201

@@ -3,6 +3,7 @@
 import re
 import tempfile
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Literal
 
@@ -63,18 +64,20 @@ def routes(services: Services) -> APIRouter:
         offset: int = Query(0, ge=0),
         review: bool = False,
         priority: bool = False,
-        q: str = "",
+        file: str | None = None,
+        module: str | None = None,
+        function: str | None = None,
+        entry: int | None = None,
     ):
-        """In the order in which they are worth explaining."""
+        """In the order in which they are worth explaining. file, or module, function and entry: only the gaps there."""
         found = coverage.gap_list(project_id, view, covered(project_id, view))
         policy = services.settings(project_id).triage
         for gap in found:
             category = (gap["finding"] or {}).get("category")
             gap["importance"] = policy.importance(category) if category else None
-        if q:
-            found = [
-                g for g in found if q.casefold() in f"{g['module']} {g['function']} {g['file']}".casefold()
-            ]
+        place = {"file": file, "module": module, "function": function, "entry": entry}
+        place = {key: value for key, value in place.items() if value is not None}
+        found = [g for g in found if all(g[key] == value for key, value in place.items())]
         if review:
             found = [g for g in found if (g["finding"] or {}).get("to_review")]
         if priority:
@@ -84,6 +87,20 @@ def routes(services: Services) -> APIRouter:
             )
         eligible = [g for g in found if not (unexplained and g["finding"])]
         return {"total": len(found), "eligible": len(eligible), "gaps": eligible[offset : offset + limit]}
+
+    @router.get("/api/projects/{project_id}/coverage/{view}/gaps/places")
+    def get_gap_places(project_id: int, view: Identifier):
+        """The files and functions that have gaps, and how many."""
+        found = coverage.gap_list(project_id, view, covered(project_id, view))
+        files = Counter(g["file"] for g in found)
+        functions = Counter((g["module"], g["function"], g["entry"]) for g in found)
+        return {
+            "files": [{"file": file, "gaps": count} for file, count in sorted(files.items())],
+            "functions": [
+                {"module": module, "function": function, "entry": entry, "gaps": count}
+                for (module, function, entry), count in sorted(functions.items())
+            ],
+        }
 
     @router.post("/api/projects/{project_id}/coverage/{view}/gaps/{gap}", status_code=201)
     def explain_gap(project_id: int, view: Identifier, gap: str, new: Chosen):
@@ -105,16 +122,17 @@ def routes(services: Services) -> APIRouter:
             for f in store.findings(project_id, axf)
             if f["author"] == "agent" and f["review"] == "rejected"
         }
-        found = [
+        gaps = [
             g
             for g in coverage.gap_list(project_id, view, axf)
-            if not g["finding"]
-            and (
-                (g["module"], g["function"], g["entry"]) == (new.module, new.function, new.entry)
-                if one
-                else g["id"] not in rejected
-            )
+            if not one or (g["module"], g["function"], g["entry"]) == (new.module, new.function, new.entry)
         ]
+        if not gaps:
+            raise HTTPException(
+                422,
+                "There is no gap to explain. A line that did not run is a gap only after a complete recording",
+            )
+        found = [g for g in gaps if not g["finding"] and (one or g["id"] not in rejected)]
         if not found:
             raise HTTPException(422, "Every gap has a reason already, or its answer was rejected")
         chosen = services.settings(project_id).triage

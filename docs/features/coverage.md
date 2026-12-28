@@ -36,11 +36,25 @@ Choose a core, or a shared image to merge the cores that run it. Then open a mod
 
 A project total counts a shared image once.
 
+Select a column header to sort a table by it. Numbers start with the largest and text with A. The second click turns the order around, and the third brings back the first order. Rows without a value stay at the end. The order stays when you open a module.
+
+## Category colors
+
+Each category of the [triage policy](triage.md) has one fixed color, which is the same on every screen and always shown with its name.
+
+| Place | What the color shows |
+|---|---|
+| Lines by category | The share of each category in all lines with code. The legend lists every category that is allowed in the project setup. Select one to filter the source by it |
+| Modules and functions | **Main reason** and the left edge show the category with the most missed lines, and its share of them. **Lines** shows the whole split and the number of lines with code |
+| Source | A missed line has the color and name of its category |
+
+Green is for lines that ran, and pale green for those that ran partly. Gray means **Not explained yet**, and hatched gray means that the agent or a person looked at the lines and the reason is still unknown. Pale gray lines cannot be judged, because there is no complete recording or an overlay is unclear. They become the main reason only when no line is known to be missed. A line gets a category color only when it is a proven miss.
+
 Removing a recording recalculates every view. Reports as HTML or Excel hold no source text, so they can be sent to people without access to the code.
 
 ## Gap review
 
-The queue lists the most useful gaps first: those in functions that ran partly come before functions that never ran. Search by function or file, and show all gaps, those that need review, or those without a reason.
+The queue lists the most useful gaps first: those in functions that ran partly come before functions that never ran. Choose **By function** or **By file**, and then one from the list, which holds only those with gaps. You can also show only the gaps that need review, or those without a reason. The queue stays empty until a complete recording proves a miss.
 
 | Action | Effect |
 |---|---|
