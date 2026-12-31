@@ -124,6 +124,7 @@ The in-house model has a context of 262k tokens and is reached through OpenCode,
 | `--standalone` | A server of its own, apart from interactive work |
 | `--agent`, `--model provider/model#variant` | The agent definition and the model |
 | `--format json` | One JSON event per line, with the tokens of every step |
+| `--thinking` | Adds the reasoning of the model to these events. It is in the help, but was not tried yet |
 | `--session <id>` | Continues a session. An ID has to start with `ses_`, so the harness lets OpenCode make its own |
 | `--auto` | Approves everything that is not denied. **The harness never passes it** |
 
@@ -140,5 +141,7 @@ It accepts the config of the harness, and the model called our tools and handed 
 | Lab PC | One real gap and one real summary through the harness |
 | Lab PC | A denied action is refused without waiting for a person. Stop ends OpenCode and everything it started. What OpenCode prints without a login |
 | Lab PC | How long the login lasts, which matters for a night of triage |
+| Lab PC | Several sessions at the same time. OpenCode keeps all sessions in one database, and users report failures with many at once. Also whether the model limits parallel requests |
+| Lab PC | Whether the background service of OpenCode goes on with a session that the harness has stopped, which users report for `--standalone` |
 | Platform team | An approved credential for automation, and whether the model has an OpenAI-compatible address |
 | Build tree | One full `armcc` command line from a real build |

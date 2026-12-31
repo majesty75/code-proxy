@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Run, RunEvent, Step } from './api'
-import { bytes, duration, fileName, livePhase, merge, phases, share, shortCommand } from './run'
+import { bytes, duration, fileName, livePhase, merge, phases, runName, share, shortCommand } from './run'
 
 const steps: Step[] = [
   { id: 'board', phase: 'Board', title: '' },
@@ -72,5 +72,7 @@ it('formats values', () => {
   expect(bytes(5 * 1024 ** 3)).toBe('5.0 GB')
   expect(shortCommand('./UfsTester -i a b')).toBe('-i a b')
   expect(shortCommand('./UfsTester')).toBe('./UfsTester')
+  const named = (imported: boolean) => ({ inputs: { command: 'Night test', imported } }) as Run
+  expect([runName(named(true)), runName(named(false))]).toEqual(['Night test', 'test'])
   expect(fileName('C:\\a\\b.ko')).toBe('b.ko')
 })

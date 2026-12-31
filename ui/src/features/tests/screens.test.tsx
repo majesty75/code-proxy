@@ -3,7 +3,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 import type { Navigate } from '../../app/navigation'
-import type { TestCase, TestJob, TestProposal } from '../../lib/api'
+import type { Targets, TestCase, TestJob, TestProposal } from '../../lib/api'
 import { calls, serve } from '../../test/dom'
 import { project, receipt, settings } from '../../test/fixtures'
 import { coresOf, nextStep, proposalFor, status } from './proposals'
@@ -18,13 +18,15 @@ const proposal = (values: Partial<TestProposal> = {}): TestProposal => ({
   kind: 'command',
   command: './Tester -i WB?SIZE=4',
   state: 'proposed',
+  decided_by: '',
   created: 1,
   detail: {
     why: 'It sends a size above 3.',
     needs: '',
     warnings: ['The test does not seem to read SIZE'],
     evidence: [{ claim: 'It sends SIZE', type: 'test', ref: 'tests.cpp:8' }],
-    reason: { category: 'HOST_TEST_GAP', summary: 'No test sends more than 3.' },
+    reason: { category: 'GENUINE_TEST_GAP', summary: 'No test sends more than 3.' },
+    loop: null,
   },
   recordings: [],
   result: '',
@@ -44,19 +46,29 @@ const job: TestJob = {
   state: 'running',
   message: '',
   doing: 'Looking for tests: write',
+  loop: null,
   usage: receipt(),
 }
 const path = 'projects/1/tests'
 const ready = project({
   tester_root: '/tester',
-  settings: settings({ tests: { macro: 'ADD', minutes: 20 } }),
+  settings: settings({ tests: { macro: 'ADD', minutes: 20, tries: 3 } }),
 })
 const posts = () => calls.filter((c) => c.method === 'POST')
 function open(rows: TestProposal[], values: Partial<Parameters<typeof TestWriter>[0]> = {}) {
   serve({ ['GET ' + path]: rows })
   const go = vi.fn<Navigate>()
-  render(<TestWriter project={ready} job={null} problem="" version={1} go={go} {...values} />)
+  render(<TestWriter project={ready} job={null} problem="" version={1} go={go} initial="3" {...values} />)
   return go
+}
+const target: Targets['rows'][number] = {
+  ...proposal().target,
+  gap: 'g9',
+  view: 'F',
+  area: 'high',
+  category: 'FAULT_INJECTION',
+  summary: 'Only a failed read gets here.',
+  importance: 83,
 }
 
 it('says what a proposal waits for', () => {
@@ -130,8 +142,85 @@ it('shows the agent at work and stops it', async () => {
   expect(await screen.findByText(/^No proposals yet/)).toBeTruthy()
 })
 
+it('lists the most important gaps first, and proposes a test for one', async () => {
+  const go = open([], { initial: undefined })
+  serve({
+    ['GET ' + path]: [],
+    [`GET ${path}/targets`]: { total: 1, to_review: 2, rows: [target] } satisfies Targets,
+    ['POST ' + path]: null,
+  })
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Proposals' }))
+  await user.click(screen.getByRole('button', { name: 'Next targets' }))
+  const row = (await screen.findByRole('button', { name: 'hot(int)' })).closest('tr')!
+  expect(row.textContent).toContain('Fault-injection-required')
+  expect(within(row).getByText('83')).toBeTruthy()
+  expect(within(row).getByText('Important')).toBeTruthy()
+  expect(screen.getByText(/^2 more gaps could get a test/)).toBeTruthy()
+  await user.click(within(row).getByRole('button', { name: 'hot(int)' }))
+  expect(go).toHaveBeenCalledWith('review', expect.stringMatching(/^F~.*g9/))
+  await user.click(within(row).getByRole('button', { name: 'Propose a test' }))
+  expect(posts()).toEqual([{ method: 'POST', path, body: { view: 'F', gap: 'g9' } }])
+})
+
+it('starts a loop only after saying what it records', async () => {
+  open([], { initial: undefined })
+  serve({
+    ['GET ' + path]: [],
+    [`GET ${path}/targets`]: { total: 1, to_review: 0, rows: [target] } satisfies Targets,
+    [`POST ${path}/loop`]: null,
+  })
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Proposals' }))
+  await user.click(screen.getByRole('button', { name: 'Next targets' }))
+  await user.click(await screen.findByRole('button', { name: 'Start loop' }))
+  const dialog = screen.getByRole('dialog', { name: 'Start test loop' })
+  expect(dialog.textContent).toContain('without a review')
+  expect(dialog.textContent).toContain('At most 3, with earlier ones')
+  expect(posts()).toEqual([])
+  await user.click(within(dialog).getByRole('button', { name: 'Start loop' }))
+  expect(posts()).toEqual([
+    { method: 'POST', path: path + '/loop', body: { view: 'F', gap: 'g9', core: 'F' } },
+  ])
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('shows each try of a loop with its recording, and how the loop ended', async () => {
+  const mine = { ...proposal().detail, loop: 1 }
+  const approved = { state: 'approved', decided_by: 'loop', detail: mine } as const
+  const first = proposal({ id: 4, ...approved, command: 'one', result: 'missed', recordings: [recording] })
+  const second = proposal({ id: 5, ...approved, command: 'two', result: 'reached' })
+  second.recordings = [{ ...recording, id: 22, outcome: 'reached', reached: [7, 8] }]
+  const loop = { try: 2, tries: 3, run: 22, filled: true }
+  const ended = { ...job, state: 'done' as const, message: 'The gap is closed.', loop }
+  const go = open([second, first, proposal()], { job: ended, initial: undefined })
+  const panel = (await screen.findByText('Test loop · try 2 of 3')).closest('section')!
+  const rows = await within(panel).findAllByRole('row')
+  expect(rows.slice(1).map((r) => r.textContent)).toEqual([
+    '1oneRun #21Not reached0 of 2',
+    '2twoRun #22Reached once2 of 2',
+  ])
+  expect(within(panel).getByText('Gap closed')).toBeTruthy()
+  const user = userEvent.setup()
+  await user.click(within(panel).getByRole('button', { name: 'Run #22' }))
+  expect(go).toHaveBeenLastCalledWith(22)
+  await user.click(within(panel).getByRole('button', { name: 'one' }))
+  expect(await screen.findByText(/#4 · Existing test · Approved by the loop/)).toBeTruthy()
+})
+
+it('leads to the review while no gap can get a test', async () => {
+  const go = open([], { initial: undefined })
+  serve({ ['GET ' + path]: [], [`GET ${path}/targets`]: { total: 0, to_review: 1, rows: [] } })
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Proposals' }))
+  await user.click(screen.getByRole('button', { name: 'Next targets' }))
+  const empty = (await screen.findByText(/^1 more gap could get a test/)).closest('div')!
+  await user.click(within(empty).getByRole('button', { name: 'Gap review' }))
+  expect(go).toHaveBeenCalledWith('review')
+})
+
 it('asks for the macro first', async () => {
-  const go = open([], { project: project({ tester_root: '/tester' }) })
+  const go = open([], { project: project({ tester_root: '/tester' }), initial: undefined })
   await userEvent.click(await screen.findByRole('button', { name: 'Project setup' }))
   expect(go).toHaveBeenCalledWith('setup', '4')
 })

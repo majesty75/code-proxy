@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { type LucideIcon, Database, GitFork, Search, ShieldCheck, Sparkles, Workflow } from 'lucide-react'
 import type { Agent, Job, Run, RunEvent } from '../../lib/api'
-import type { Phase } from '../../lib/run'
+import { doingNow, type Phase } from '../../lib/run'
 import type { Navigate } from '../../app/navigation'
 import { Badge, Button, Panel } from '../../components/ui'
 import { byAgent, Composition } from './AgentUsage'
@@ -24,9 +24,11 @@ export function Graph({ run: r, events, progress, job, go, consoleTab, openSumma
   const used = byAgent(r.result)
   if (job && !r.result.agents?.triage) used.triage = job.usage
   const running = r.status === 'running'
+  const origin = r.simulated ? 'Simulation' : r.inputs.imported ? 'Imported' : 'Local harness'
   const state = (index: number) => progress[index]?.status ?? 'idle'
   const summarizing = state(5) === 'active'
   const step = events.findLast((e) => e.kind === 'start')?.step
+  const now = job?.state === 'running' && doingNow(job)
   const title = progress.flatMap((p) => p.steps).find((s) => s.id === step)?.title
   // agent: whose tokens belong to the node. The others never use a model.
   const nodes: { icon: LucideIcon; name: string; state: string; detail: string; agent?: Agent }[] = [
@@ -47,7 +49,7 @@ export function Graph({ run: r, events, progress, job, go, consoleTab, openSumma
       name: 'Triage agent',
       agent: 'triage',
       state: state(4),
-      detail: triage ? triage.done + ' / ' + triage.total + ' classified' : job?.doing || state(4),
+      detail: triage ? triage.done + ' / ' + triage.total + ' classified' : now || state(4),
     },
     {
       icon: Sparkles,
@@ -84,7 +86,7 @@ export function Graph({ run: r, events, progress, job, go, consoleTab, openSumma
       if (summary) return summary.change + (note ? ' ' + note + '.' : '')
       return 'Waiting for the end of the run.'
     }
-    if (index === 2) return job?.doing || triage?.message || selected.detail
+    if (index === 2) return now || triage?.message || selected.detail
     if (index === 1)
       return coverage
         ? count(coverage.hits) + ' lines reached · ' + count(coverage.new) + ' new'
@@ -95,7 +97,7 @@ export function Graph({ run: r, events, progress, job, go, consoleTab, openSumma
     <div className="stack">
       <Panel className="graph">
         <div className="between">
-          <small>Execution graph　·　{r.simulated ? 'Simulation' : 'Local harness'}</small>
+          <small>{'Execution graph　·　' + origin}</small>
           <Badge>Run tokens　{tokens(r.result.usage ?? job?.usage)}</Badge>
         </div>
         <div className="nodes">

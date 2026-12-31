@@ -1,16 +1,17 @@
 import { useState } from 'react'
 import { Badge, Button, Empty, Heading, Metric, Notice, Panel, Tabs } from '../../components/ui'
-import { api, type Project, type TestJob, type TestProposal } from '../../lib/api'
-import { useAction, useRead } from '../../lib/async'
+import { type Project, type TestJob, type TestProposal } from '../../lib/api'
+import { useRead } from '../../lib/async'
 import { CAUSES } from '../../lib/causes'
 import type { Navigate } from '../../app/navigation'
 import { Swatch } from '../coverage/Categories'
-import { tokens } from '../runs/metrics'
 import { Existing } from './Existing'
 import { Proposal } from './Proposal'
+import { Progress } from './Progress'
 import { status } from './proposals'
+import { MacroNeeded, Targets } from './Targets'
 
-const tabs = ['Proposals', 'Existing tests'] as const
+const tabs = ['Next targets', 'Proposals', 'Existing tests'] as const
 const SHOWN = {
   all: { title: 'All proposals', has: () => true },
   review: { title: 'To review', has: (p: TestProposal) => p.kind === 'command' && p.state === 'proposed' },
@@ -41,7 +42,8 @@ type Props = {
 }
 
 export function TestWriter({ project, job, problem, version, go, initial }: Props) {
-  const [tab, change] = useState<(typeof tabs)[number]>('Proposals')
+  const [tab, change] = useState<(typeof tabs)[number]>(initial ? 'Proposals' : 'Next targets')
+  const [picked, pick] = useState(Number(initial) || 0)
   const path = 'projects/' + project.id + '/tests'
   const { data, error } = useRead<TestProposal[]>(path, version)
   return (
@@ -49,12 +51,25 @@ export function TestWriter({ project, job, problem, version, go, initial }: Prop
       <Heading actions={<Button onClick={() => go('review')}>Gap review</Button>}>Test writer</Heading>
       <div className="stack">
         <Notice>{error || problem}</Notice>
-        {job && <Progress job={job} path={path} />}
+        {job && (
+          <Progress
+            job={job}
+            proposals={data ?? []}
+            path={path}
+            go={go}
+            open={(id) => {
+              pick(id)
+              change('Proposals')
+            }}
+          />
+        )}
         <Tabs label="Test writer" items={tabs} value={tab} onChange={change} />
-        {tab === 'Existing tests' ? (
+        {tab === 'Next targets' ? (
+          <Targets project={project} path={path} version={version} busy={job?.state === 'running'} go={go} />
+        ) : tab === 'Existing tests' ? (
           <Existing project={project} path={path} go={go} />
         ) : data ? (
-          <Proposals project={project} rows={data} path={path} go={go} initial={initial} />
+          <Proposals project={project} rows={data} path={path} go={go} id={picked} pick={pick} />
         ) : (
           !error && <Empty>Loading proposals…</Empty>
         )}
@@ -63,57 +78,25 @@ export function TestWriter({ project, job, problem, version, go, initial }: Prop
   )
 }
 
-function Progress({ job, path }: { job: TestJob; path: string }) {
-  const { pending, error, execute } = useAction()
-  const running = job.state === 'running'
-  return (
-    <Panel
-      title="Test writer agent"
-      action={
-        running ? (
-          <Button
-            variant="danger"
-            disabled={pending}
-            onClick={() => execute(() => api('POST', path + '/stop'))}
-          >
-            Stop
-          </Button>
-        ) : (
-          <Badge tone={job.state === 'failed' ? 'bad' : ''}>{job.state}</Badge>
-        )
-      }
-    >
-      <div className="pad stack">
-        <p role="status">
-          {running ? job.doing || 'Starting the agent…' : job.message}
-          {job.usage.reported > 0 && <small> · {tokens(job.usage)} tokens</small>}
-        </p>
-        <Notice>{error}</Notice>
-      </div>
-    </Panel>
-  )
-}
-
 function Proposals({
   project,
   rows,
   path,
   go,
-  initial,
-}: Pick<Props, 'project' | 'go' | 'initial'> & { rows: TestProposal[]; path: string }) {
+  id,
+  pick,
+}: Pick<Props, 'project' | 'go'> & {
+  rows: TestProposal[]
+  path: string
+  id: number
+  pick: (id: number) => void
+}) {
   const [shown, filter] = useState<Shown>('all')
-  const [id, pick] = useState(Number(initial) || 0)
   if (!rows.length)
     return project.settings.tests.macro ? (
-      <Empty>
-        No proposals yet. Accept the reason of a gap, then choose Propose a test there.
-        <Button onClick={() => go('review')}>Gap review</Button>
-      </Empty>
+      <Empty>No proposals yet. Choose Propose a test at one of the next targets.</Empty>
     ) : (
-      <Empty>
-        The agent has to know how the tester registers its tests. Enter the macro in the project setup.
-        <Button onClick={() => go('setup', '4')}>Project setup</Button>
-      </Empty>
+      <MacroNeeded go={go} />
     )
   const count = (key: Shown) => rows.filter(SHOWN[key].has).length
   const list = rows.filter(SHOWN[shown].has)

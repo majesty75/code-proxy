@@ -222,6 +222,29 @@ class Store:
                 raise
         return added
 
+    def add_import(
+        self, coverage_id: int, project_id: int, at: float, inputs: dict, result: dict, message: str
+    ) -> int:
+        """Makes an ended run for an imported recording."""
+        with self._lock:
+            self._db.execute("BEGIN")
+            try:
+                run_id = self._db.execute(
+                    "INSERT INTO runs (project_id, created, finished, status, message, simulated, inputs, result)"
+                    " VALUES (?, ?, ?, 'done', ?, 0, ?, ?)",
+                    (project_id, at, at, message, json.dumps(inputs), json.dumps(result)),
+                ).lastrowid
+                self._db.execute("UPDATE coverage_runs SET run_id=? WHERE id=?", (run_id, coverage_id))
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+        return run_id
+
+    def run_of_coverage(self, coverage_id: int) -> dict | None:
+        rows = self._all("SELECT run_id FROM coverage_runs WHERE id=?", (coverage_id,))
+        return self.run(rows[0]["run_id"]) if rows and rows[0]["run_id"] else None
+
     def coverage_ids(self, project_id: int) -> list[int]:
         return [r["id"] for r in self._all("SELECT id FROM coverage_runs WHERE project_id=?", (project_id,))]
 
@@ -339,21 +362,9 @@ class Store:
             (project_id, axf, view, gap, json.dumps(target), kind, command, time.time(), json.dumps(detail)),
         )
 
-    def decide_proposal(self, proposal_id: int, state: str, command: str) -> None:
-        """state: proposed, approved or rejected."""
-        self._write("UPDATE test_proposals SET state=?, command=? WHERE id=?", (state, command, proposal_id))
-
-    def old_measurements(self) -> list[dict]:
-        """Coverage of the first version, which kept no functions or branches."""
-        if not self._all("SELECT 1 FROM sqlite_master WHERE name='measurements'"):
-            return []
-        return [
-            dict(r)
-            for r in self._all(
-                "SELECT axf, core, name, complete, sha256, run_id FROM measurements ORDER BY id"
-            )
-        ]
-
-    def drop_old_measurements(self) -> None:
-        self._write("DROP TABLE IF EXISTS measurements")
-        self._write("DROP TABLE IF EXISTS blocks")
+    def decide_proposal(self, proposal_id: int, state: str, command: str, by: str = "person") -> None:
+        """state: proposed, approved or rejected. by: person or loop."""
+        self._write(
+            "UPDATE test_proposals SET state=?, command=?, decided_by=? WHERE id=?",
+            (state, command, "" if state == "proposed" else by, proposal_id),
+        )

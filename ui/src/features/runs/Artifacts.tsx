@@ -36,7 +36,13 @@ export function Artifacts({ run: r }: { run: Run }) {
           ))}
         </Table>
       ) : (
-        <Empty>{r.simulated ? 'A simulated run saves no files.' : 'No saved files'}</Empty>
+        <Empty>
+          {r.simulated
+            ? 'A simulated run saves no files.'
+            : r.inputs.imported
+              ? 'The harness keeps the imported export with the coverage of this run.'
+              : 'No saved files'}
+        </Empty>
       )}
       <details className="pad">
         <summary>Captured inputs</summary>
@@ -45,7 +51,7 @@ export function Artifacts({ run: r }: { run: Run }) {
             .filter(([, value]) => typeof value === 'string' && value)
             .map(([name, value]) => (
               <tr key={name}>
-                <td>{name.replaceAll('_', ' ')}</td>
+                <td>{r.inputs.imported && name === 'command' ? 'name' : name.replaceAll('_', ' ')}</td>
                 <td>
                   <code>{String(value)}</code>
                 </td>

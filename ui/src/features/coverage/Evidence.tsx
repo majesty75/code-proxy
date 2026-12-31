@@ -4,6 +4,7 @@ import { Badge, Button, Empty, Input, Notice, Panel, Select, Toggle } from '../.
 import { api, type Cause, type FunctionPart, type Gap, type Reached, type TestProposal } from '../../lib/api'
 import { useRead, useAction } from '../../lib/async'
 import { CAUSES, CHOSEN, TESTABLE } from '../../lib/causes'
+import type { LoopTarget } from '../tests/LoopDialog'
 import { over, proposalFor, status } from '../tests/proposals'
 import { CategoryBar, CategoryLegend, Swatch } from './Categories'
 
@@ -13,6 +14,8 @@ export type Tests = {
   proposals: TestProposal[]
   open: (id: number) => void
   propose: (gap: string) => Promise<void>
+  /** Asks for a confirmation first. */
+  loop: (gap: LoopTarget) => void
 }
 type Scope = { base: string; version: number; tests: Tests }
 type Line = FunctionPart['lines'][number]
@@ -34,7 +37,11 @@ function SourceLine({ line: l, gaps }: { line: Line; gaps: Gap[] }) {
     <div className={l.state} data-cause={mark} title={hint.filter(Boolean).join('\n') || undefined}>
       <span>{l.line}</span>
       <code>{l.text}</code>
-      <small>{l.cause ? CAUSES[l.cause].title : [l.state, l.gap].filter(Boolean).join(' · ')}</small>
+      <small>
+        {l.cause && l.state === 'missed'
+          ? CAUSES[l.cause].title
+          : [l.state, l.gap].filter(Boolean).join(' · ')}
+      </small>
     </div>
   )
 }
@@ -186,7 +193,7 @@ function Decision({
           ))}
           {d?.alternatives?.map((a, i) => (
             <p key={i}>
-              {CAUSES[a.category].title} · {a.why_less_likely}
+              Less likely: {CAUSES[a.category].title} · {a.why_less_likely}
             </p>
           ))}
           <p>{d?.next_step || CAUSES[f.category].next}</p>
@@ -200,9 +207,17 @@ function Decision({
               {f.author === 'agent' ? 'Reject' : 'Remove decision'}
             </Button>
             {accepted && TESTABLE.includes(f.category) && (!proposal || over(proposal)) && (
-              <Button disabled={pending} onClick={() => execute(() => tests.propose(gap.id))}>
-                Propose a test
-              </Button>
+              <>
+                <Button disabled={pending} onClick={() => execute(() => tests.propose(gap.id))}>
+                  Propose a test
+                </Button>
+                <Button
+                  disabled={pending}
+                  onClick={() => tests.loop({ ...symbol, lines: gap.lines, gap: gap.id })}
+                >
+                  Start test loop
+                </Button>
+              </>
             )}
             {proposal && (
               <Button variant="link" onClick={() => tests.open(proposal.id)}>

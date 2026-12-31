@@ -119,7 +119,7 @@ const bar = (tally: Tally) => ({
 })
 
 function Accuracy({ score: s }: { score: Score }) {
-  const answered = s.total - s.unknown - s.failures
+  const answered = s.total - s.failures
   return (
     <>
       <div className="metrics">
@@ -131,7 +131,7 @@ function Accuracy({ score: s }: { score: Score }) {
         <Metric
           label="Accuracy when answered"
           value={share(s.correct, answered)}
-          detail={s.unknown + ' unknown · ' + s.failures + ' without an answer'}
+          detail={s.failures + ' without an answer'}
         />
         <Metric
           label="High-confidence errors"

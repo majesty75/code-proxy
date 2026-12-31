@@ -176,7 +176,7 @@ class Session(CodeTools):
         review = (
             confidence != "high"
             or category in gaps.ALWAYS_REVIEW
-            or (category == "HOST_TEST_GAP" and not self._has_tests)
+            or (category == gaps.FALLBACK and not self._has_tests)
         )
         detail = {
             k: finding[k]
@@ -212,10 +212,12 @@ class Session(CodeTools):
         condition = f.get("controlling_condition")
         if condition:
             errors += self._condition_errors(condition)
-        elif f.get("category") not in ("UNKNOWN", "DEAD_CODE_CANDIDATE"):
+        elif f.get("category") not in gaps.NO_CONDITION and f.get("confidence") != "low":
             errors.append(
                 "controlling_condition is missing. Cite the condition that controls entry to the gap"
             )
+        if f.get("confidence") == "low" and not any(str(m).strip() for m in f.get("missing_evidence") or ()):
+            errors.append("missing_evidence is empty. With low confidence, say what could not be shown")
         evidence = f.get("evidence")
         if not isinstance(evidence, list) or not all(isinstance(e, dict) for e in evidence):
             evidence = []
@@ -226,7 +228,7 @@ class Session(CodeTools):
                 errors.append(f"evidence {n}: {problem}")
         alternatives = f.get("alternatives") or []
         if not isinstance(alternatives, list) or not all(
-            isinstance(a, dict) and a.get("category") in gaps.CHOSEN for a in alternatives
+            isinstance(a, dict) and a.get("category") in gaps.CATEGORIES for a in alternatives
         ):
             errors.append("alternatives must be a list, each with a category from the same list")
         return errors

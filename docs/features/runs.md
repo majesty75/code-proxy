@@ -85,14 +85,26 @@ The state of the run and the result of the test are separate. A test can fail an
 
 **Stop** during the recording ends the tester and merges the hits so far. In any other step it ends the run. During the export this gives up the recording, so the page asks first.
 
+## Import a test run
+
+**Import test run** on the Test runs page adds a recording that was made by hand. It takes a TRACE32 `COVerage.EXPORT.ListLine` XML file, its core and a name. The project needs the AXF of that core first.
+
+Switch on **Full capture with no trace errors or overflow** only when the whole test was recorded without flow errors or FIFO overflows. Otherwise the run only adds hits and proves no miss.
+
+The import gets a run number like any other run. Board, trace check and recording are shown as skipped, because only the XML data exists. Coverage, triage and the summary work as usual. An export is refused when it was already imported for this core, or when it lists different code than earlier exports of the same AXF.
+
+## Triage of one run
+
+The page of an ended run has a **Triage** panel. It explains gaps next to code that this run executed. For all runs together, use **Gap review**. [Triage](triage.md#run-it) describes both.
+
 ## Test runs page
 
-It lists every attempt, including failed, stopped and interrupted ones. Filter by core, status or command. **Use again** on the page of a run copies its inputs into a new run, where they are checked against the current project. **Export runs** writes the runs of this project as CSV.
+It lists every attempt, including imported, failed, stopped and interrupted ones. Filter by core, status or command. **Use again** on the page of a run copies its inputs into a new run, where they are checked against the current project. **Export runs** writes the runs of this project as CSV.
 
-Delete runs with **Delete selected** on this page, or with **Delete run** on the page of a run. A filter also limits what is deleted. An active run has to be stopped first. Deleting a run:
+Delete runs with **Delete selected** on this page, or with **Delete run** on the page of a run. A filter also limits what is deleted. An active run has to be stopped first, and so does triage that works for the run. Deleting a run:
 
 - removes its log, results and summary, and the coverage it recorded. Lines that no other recording reached no longer count as covered
 - keeps the findings about gaps, and the tokens it used stay in the totals of the project
 - keeps the saved files, unless **Also delete the saved files** is on. Then every file that the run saved is deleted, but not files that someone added to its folder. If a file is in use, the page says which one. The run then stays in the list, so it can be deleted again later
 
-Code: `api/runs.py`, `api/preflight.py`, `runner.py`, `recorder.py`, `trace32.py`, `powerview.py`, `telemetry.py`, `demo.py`, `ui/src/features/runs`.
+Code: `api/runs.py`, `imports.py`, `api/preflight.py`, `runner.py`, `recorder.py`, `trace32.py`, `powerview.py`, `telemetry.py`, `demo.py`, `ui/src/features/runs`.

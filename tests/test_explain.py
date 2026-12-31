@@ -29,8 +29,8 @@ def agent(c, monkeypatch):  # noqa: F811
     thread = threading.Thread(target=server.run, args=([listening],), daemon=True)
     thread.start()
 
-    def start(does, **body):
-        save_settings(c, triage={"model": does, "minutes": 1})
+    def start(does, parallel=1, **body):
+        save_settings(c, triage={"model": does, "minutes": 1, "parallel": parallel})
         return c.post(f"/api/projects/{c.project}/coverage/F/explain", json=body)
 
     yield start
@@ -59,7 +59,7 @@ def test_the_agent_explains_gaps_through_the_mcp_server(c, agent, tmp_path):  # 
         "done",
         [("hot(int)", "done")] * 2,
     )
-    assert summary(c)["causes"] == {"HOST_TEST_GAP": 3, "OPEN": 2}
+    assert summary(c)["causes"] == {"GENUINE_TEST_GAP": 3, "OPEN": 2}
     saved = gaps(c)[0]["finding"]["detail"]
     assert (saved["model"], saved["backend"], saved["skill"]) == (
         "good",
@@ -85,12 +85,55 @@ def test_the_agent_explains_gaps_through_the_mcp_server(c, agent, tmp_path):  # 
     assert not folder.exists() and c.get("/api/state").json()["explain"] is None
 
 
+def doing(c):  # noqa: F811
+    return [g["doing"] for g in c.get("/api/state").json()["explain"]["gaps"] if g["doing"]]
+
+
+def test_the_reasoning_of_a_gap_can_be_followed(c, agent):  # noqa: F811
+    agent("good", limit=1)
+    (gap,) = ended(c)["gaps"]
+    steps = c.get(f"/api/explain/gaps/{gap['id']}").json()
+    assert len(steps) == gap["steps"] and gap["doing"] == ""
+    assert [(s["kind"], s["text"]) for s in steps[:3]] == [
+        ("thought", "Who calls it?"),
+        ("tool", "get_gap"),
+        ("tool", "get_nearest_hit"),
+    ]
+    assert steps == sorted(steps, key=lambda s: s["at"])
+    gap_call, refused, answer = steps[1], steps[3], steps[-1]
+    assert gap_call["arguments"] == "" and '"function": "hot(int)"' in gap_call["answer"]
+    assert refused["refused"] and '"file": "../outside.cpp"' in refused["arguments"]
+    assert "not a file" in refused["answer"]
+    assert (answer["text"], answer["refused"]) == ("record_finding", False)
+    assert "GENUINE_TEST_GAP" in answer["arguments"] and '"saved": true' in answer["answer"]
+    assert c.get("/api/explain/gaps/none").status_code == 404
+    explainer = c.app.state.services.explainer
+    assert "steps" in explainer.job["gaps"][0] and "Who calls it?" not in str(
+        explainer.job
+    )  # It is sent often.
+
+
+def test_several_gaps_at_the_same_time(c, agent):  # noqa: F811
+    agent("slow", parallel=2)
+    end = time.monotonic() + 20
+    while len(doing(c)) < 2 and time.monotonic() < end:
+        time.sleep(0.05)
+    assert doing(c) == ["Reading the gap"] * 2
+    c.post("/api/explain/stop")
+    job = ended(c, 5)
+    assert (job["state"], {g["state"] for g in job["gaps"]}) == ("stopped", {"waiting"})
+    assert agent("good", parallel=8).status_code == 201  # More than there are gaps.
+    job = ended(c)
+    assert (job["state"], [g["state"] for g in job["gaps"]]) == ("done", ["done"] * 2)
+    assert job["usage"]["input"] == 2 * 20 and summary(c)["causes"] == {"GENUINE_TEST_GAP": 3, "OPEN": 2}
+
+
 def test_stop_ends_opencode_at_once(c, agent):  # noqa: F811
     agent("slow")
     end = time.monotonic() + 20
-    while not c.get("/api/state").json()["explain"]["doing"] and time.monotonic() < end:
+    while not doing(c) and time.monotonic() < end:
         time.sleep(0.05)
-    assert c.get("/api/state").json()["explain"]["doing"] == "Reading the gap"
+    assert doing(c) == ["Reading the gap"]
     stopped = time.monotonic()
     assert c.post("/api/explain/stop").status_code == 202
     job = ended(c, 5)
@@ -112,10 +155,10 @@ def test_a_missing_login_ends_the_job(c, agent):  # noqa: F811
 
 
 def test_gaps_without_an_answer(c, agent, monkeypatch):  # noqa: F811
-    monkeypatch.setattr("harness.explain.GIVE_UP", 2)
+    monkeypatch.setattr("harness.explain.GIVE_UP", 1)
     agent("broken")
     job = ended(c)
-    assert (job["state"], [g["state"] for g in job["gaps"]]) == ("failed", ["failed", "failed", "waiting"])
+    assert (job["state"], [g["state"] for g in job["gaps"]]) == ("failed", ["failed", "waiting"])
     assert job["gaps"][0]["text"] == "OpenCode ended without an answer: Error: unknown option"
 
 

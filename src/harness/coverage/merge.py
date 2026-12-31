@@ -101,16 +101,13 @@ class Merged:
             for gap in found
             for line in gap.lines
         }
-        # Why a line is unknown for lack of a complete recording.
-        self.unproven = gaps.NOT_RECORDED if "none" in self.cores.values() else gaps.UNRELIABLE
 
     def cause(self, key: tuple, findings: dict[str, dict]) -> str:
-        """The category of a line that did not run. Empty for one that did."""
+        """The category that the agent gave a line that did not run, or its status. Empty for one that ran."""
         if self.state[key] == "missed":
             finding = findings.get(self.gap_of[key])
             return finding["category"] if finding else gaps.OPEN
-        causes = {"overlay": gaps.OVERLAY, "recording": self.unproven, "no_state": gaps.UNRELIABLE}
-        return causes.get(self.why.get(key, ""), "")
+        return gaps.NOT_MEASURED if self.state[key] == "unknown" else ""
 
     def numbers(self, keys: list[tuple], findings: dict[str, dict]) -> dict:
         """Lines per state and per cause, and how many ways of the conditional branches were seen."""

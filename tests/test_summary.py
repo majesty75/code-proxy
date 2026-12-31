@@ -11,7 +11,7 @@ from test_triage import gaps
 from harness.agents import Toolbox, ToolError
 from harness.agents.opencode import OpenCode
 from harness.configuration import Settings, TriageSettings
-from harness.gaps import CHOSEN
+from harness.gaps import CATEGORIES
 from harness.insights.evidence import closures, remaining
 from harness.insights.summary import summarize
 from harness.narrator import SUMMARY, Session, facts, problems
@@ -19,7 +19,7 @@ from harness.runner import Run
 
 pytest_plugins = ("test_explain", "test_triage")
 
-RATINGS = {key: (0, 0, 0, 0) for key in CHOSEN} | {"ERROR_RECOVERY": (5, 5, 5, 5)}
+RATINGS = {key: (0, 0, 0, 0) for key in CATEGORIES} | {"FAULT_INJECTION": (5, 5, 5, 5)}
 POLICY = TriageSettings(ratings=RATINGS)
 
 
@@ -48,17 +48,17 @@ def result(**values):
         "verdict": "accept",
         "coverage": {"id": 1, "hits": 30, "new": 4, "before": 26, "after": 30, "total": 50},
         "test": {"ended": "finished", "exit_code": 0, "passed": 2, "failed": 0},
-        "closures": closures([gap("replay", (7, 8), "ERROR_RECOVERY", (7, 8))], POLICY),
-        "gaps": remaining([gap("flush", (40, 41, 42)), gap("late", (3,), "HOST_TEST_GAP")], POLICY),
+        "closures": closures([gap("replay", (7, 8), "FAULT_INJECTION", (7, 8))], POLICY),
+        "gaps": remaining([gap("flush", (40, 41, 42)), gap("late", (3,), "GENUINE_TEST_GAP")], POLICY),
     } | values
 
 
 def test_closures_tell_closed_from_partly_reached_and_count_wrong_exclusions():
     found = closures(
         [
-            gap("partly", (1, 2, 3), "DEAD_CODE_CANDIDATE", (2,)),
-            gap("whole", (5, 6), "ERROR_RECOVERY", (5, 6)),
-            gap("person", (9,), "DEAD_CODE_CANDIDATE", (9,), author="person"),
+            gap("partly", (1, 2, 3), "DEAD_CODE", (2,)),
+            gap("whole", (5, 6), "FAULT_INJECTION", (5, 6)),
+            gap("person", (9,), "DEBUG", (9,), author="person"),
         ],
         POLICY,
     )
@@ -68,7 +68,7 @@ def test_closures_tell_closed_from_partly_reached_and_count_wrong_exclusions():
 
 
 def test_remaining_gaps_are_ranked_and_an_unexplained_one_has_no_importance():
-    left = remaining([gap("open", (1,)), gap("important", (2,), "ERROR_RECOVERY")], POLICY)
+    left = remaining([gap("open", (1,)), gap("important", (2,), "FAULT_INJECTION")], POLICY)
     assert (left["total"], left["unexplained"]) == (2, 1)
     assert [(row["function"], row["importance"]) for row in left["rows"]] == [
         ("important", 100),

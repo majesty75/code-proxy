@@ -297,6 +297,58 @@ select.compact {
   background: var(--tint);
   box-shadow: inset 3px 0 var(--accent);
 }
+.thinking {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) minmax(0, 2.6fr);
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.thinking > * {
+  height: 340px;
+  overflow: auto;
+}
+.thinking > :first-child {
+  border-right: 1px solid var(--line);
+}
+.steps {
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.steps p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.steps > [data-kind='thought'] {
+  border-left: 3px solid var(--accent);
+  padding-left: 12px;
+}
+.steps details {
+  font: 12px/1.6 var(--mono);
+  color: var(--muted);
+}
+.steps summary {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.steps .given {
+  margin-left: 8px;
+  opacity: 0.8;
+}
+.steps pre {
+  margin-top: 8px;
+  padding: 10px;
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--surface);
+  border-radius: 6px;
+}
 .source {
   max-height: 55vh;
   border: 1px solid var(--line);
@@ -334,6 +386,14 @@ select.compact {
 }
 .source > :hover {
   box-shadow: inset 0 0 0 1px var(--cause);
+}
+td.about {
+  min-width: 210px;
+  white-space: normal;
+}
+td.about small {
+  display: block;
+  color: var(--muted);
 }
 .decision {
   border-top: 1px solid var(--edge);
@@ -390,6 +450,14 @@ select.compact {
   }
   .queue > .panel:first-child {
     max-height: 35vh;
+  }
+  .thinking {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .thinking > :first-child {
+    height: 150px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
   }
 }
 .facts {

@@ -1,8 +1,17 @@
 import { useState } from 'react'
 import { Button, Empty, Notice, Panel, SortTable, type Column } from '../../components/ui'
-import { type Gap, type GapPlaces, type ModuleRow, type FunctionRow, type Numbers } from '../../lib/api'
-import { useRead } from '../../lib/async'
-import { ALL, CAUSES, mainCause } from '../../lib/causes'
+import {
+  api,
+  type Area,
+  type Gap,
+  type GapPlaces,
+  type LeftOut,
+  type ModuleRow,
+  type FunctionRow,
+  type Numbers,
+} from '../../lib/api'
+import { useAction, useRead } from '../../lib/async'
+import { CAUSES, CHOSEN, LEFT_OUT, mainCause, STATUSES } from '../../lib/causes'
 import { count, noun } from '../runs/metrics'
 import { share } from '../../lib/run'
 import type { Target } from '../../app/navigation'
@@ -14,8 +23,39 @@ type Scope = { base: string; version: number; busy: boolean; tests: Tests }
 /** target: what a link from another page points to. */
 type Props = Scope & { target?: Target }
 
-type QueueRow = Gap & SymbolRef & { importance: number | null }
-export function Queue({ target, summary, ...scope }: Props & { summary: Numbers }) {
+/** The most gaps that one triage takes. The same as in api/contracts.py. */
+const MOST = 200
+type QueueRow = Gap &
+  SymbolRef & { importance: number | null; left_out: LeftOut | ''; area: Area['level'] | '' }
+
+/** Explains the gaps of a place that a person chose, whether they are viable or not. */
+function ExplainPlace({
+  base,
+  busy,
+  place,
+  open,
+  what,
+}: Pick<Scope, 'base' | 'busy'> & {
+  place: { file: string } | { module: string }
+  open: number
+  what: string
+}) {
+  const { pending, error, execute } = useAction()
+  return (
+    <>
+      <Button
+        disabled={busy || pending || !open}
+        onClick={() => execute(() => api('POST', base + '/explain', { ...place, limit: MOST }))}
+      >
+        Explain {open > MOST ? 'the first ' + MOST + ' gaps' : noun(open, 'gap')} of this {what}
+      </Button>
+      <Notice>{error}</Notice>
+    </>
+  )
+}
+
+/** run: only gaps next to what this run executed. */
+export function Queue({ target, summary, run, ...scope }: Props & { summary: Numbers; run?: number }) {
   const [offset, skip] = useState(0)
   const [filter, choose] = useState('')
   const [place, find] = useState('')
@@ -26,9 +66,17 @@ export function Queue({ target, summary, ...scope }: Props & { summary: Numbers 
     limit: '25',
     review: String(filter === 'review'),
     unexplained: String(filter === 'open'),
+    viable: String(!!run || filter === 'viable'),
+    ...(run && { run: String(run) }),
   })
   const { data, error } = useRead<{ eligible: number; gaps: QueueRow[] }>(
     scope.base + '/gaps?' + query + (place && '&' + place),
+    scope.version,
+  )
+  // Without the other filters, because a person can explain any gap. For a function, the source has a button.
+  const file = new URLSearchParams(place).get('file')
+  const chosen = useRead<{ eligible: number }>(
+    file ? scope.base + '/gaps?limit=1&unexplained=true&' + place : null,
     scope.version,
   )
   const places = useRead<GapPlaces>(scope.base + '/gaps/places', scope.version)
@@ -60,10 +108,14 @@ export function Queue({ target, summary, ...scope }: Props & { summary: Numbers 
             skip(0)
           }}
         >
-          <option value="">All gaps</option>
+          <option value="">{run ? 'All gaps next to run #' + run : 'All gaps'}</option>
+          {!run && <option value="viable">Worth explaining</option>}
           <option value="review">Needs review</option>
           <option value="open">Unexplained</option>
         </select>
+        {file && chosen.data && (
+          <ExplainPlace {...scope} place={{ file }} open={chosen.data.eligible} what="file" />
+        )}
       </div>
       <Notice>{error || places.error}</Notice>
       <div className="split queue">
@@ -87,7 +139,9 @@ export function Queue({ target, summary, ...scope }: Props & { summary: Numbers 
                 <Swatch mark={g.finding?.category ?? 'OPEN'} />
                 {CAUSES[g.finding?.category ?? 'OPEN'].title}
                 {g.finding?.to_review && ' · Review'}
+                {g.area && ' · ' + (g.area === 'high' ? 'Important area' : 'Minor area')}
               </span>
+              {!g.finding && g.left_out && <small>{LEFT_OUT[g.left_out].title}</small>}
             </button>
           ))}
           {data && (offset > 0 || data.eligible > 25) && (
@@ -195,10 +249,14 @@ export function Explorer({
         >
           <option value="">All categories</option>
           <option value="REVIEW">Needs review</option>
-          {ALL.map((k) => (
-            <option key={k} value={k}>
-              {CAUSES[k].title}
-            </option>
+          {[STATUSES, CHOSEN].map((group, i) => (
+            <optgroup key={i} label={i ? 'Categories' : 'Without a category'}>
+              {group.map((k) => (
+                <option key={k} value={k}>
+                  {CAUSES[k].title}
+                </option>
+              ))}
+            </optgroup>
           ))}
         </select>
       </div>
@@ -207,15 +265,26 @@ export function Explorer({
         title={module === undefined ? 'Modules' : module || 'Outside modules'}
         action={
           module !== undefined && (
-            <Button
-              variant="link"
-              onClick={() => {
-                open(undefined)
-                pick(undefined)
-              }}
-            >
-              All modules
-            </Button>
+            <div className="row">
+              {/* With a filter, the list and its sum would not be the whole module. */}
+              {!q && !cause && functions.data && (
+                <ExplainPlace
+                  {...scope}
+                  place={{ module }}
+                  open={functions.data.reduce((sum, f) => sum + f.open_gaps, 0)}
+                  what="module"
+                />
+              )}
+              <Button
+                variant="link"
+                onClick={() => {
+                  open(undefined)
+                  pick(undefined)
+                }}
+              >
+                All modules
+              </Button>
+            </div>
           )
         }
       >

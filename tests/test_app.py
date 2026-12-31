@@ -11,6 +11,7 @@ from harness import adb
 from harness.app import create_app, listen
 from harness.demo import make_demo
 from harness.runner import Run
+from harness.schema import WrongVersion
 from harness.steps import STEPS
 from harness.store import Store
 
@@ -345,39 +346,12 @@ def test_a_run_keeps_what_it_used(tmp_path):
     assert any("EXPORT.JSON" in e["text"] for e in body["events"])
 
 
-OLD = """
-CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE runs (id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL NOT NULL, finished REAL, status TEXT NOT NULL,
-  message TEXT NOT NULL DEFAULT '', simulated INTEGER NOT NULL, inputs TEXT NOT NULL);
-CREATE TABLE files (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, name TEXT NOT NULL, label TEXT NOT NULL,
-  size INTEGER NOT NULL, sha256 TEXT NOT NULL, added REAL NOT NULL, UNIQUE (kind, sha256));
-CREATE TABLE firmware (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, axfs TEXT NOT NULL, source_root TEXT NOT NULL, prepared TEXT);
-CREATE TABLE coverage_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, axf TEXT NOT NULL, core TEXT NOT NULL, name TEXT NOT NULL, added REAL NOT NULL,
-  recorded INTEGER, complete INTEGER NOT NULL, sha256 TEXT NOT NULL, run_id INTEGER, results BLOB NOT NULL);
-INSERT INTO files VALUES (1,'axf','F.axf','F.axf',1,'aa',0), (2,'driver','a.ko','a.ko',1,'bb',0), (3,'tester','UfsTester','x',1,'cc',0), (4,'axf','M.axf','M.axf',1,'dd',0);
-INSERT INTO firmware VALUES (2,'RC01','{"F": 1}','/src','{"at": 1}'), (5,'RC02','{"F": 1, "M": 4}','/src2',NULL);
-INSERT INTO runs (created, status, simulated, inputs) VALUES (0,'done',0,'{"picked": {"firmware": 5}}'), (0,'done',1,'{"driver": "/a/x.ko"}');
-INSERT INTO coverage_runs VALUES (1,'aa','F','import',0,0,1,'e1',NULL,''), (2,'dd','M','import',0,0,1,'e2',NULL,''), (3,'aa','F','recorded',0,0,1,'e3',1,'');
-INSERT INTO kv VALUES ('settings','{"timeout_minutes": 7}'), ('selection','{"firmware": 5, "command": "last", "core": "M", "driver": 2}');
-"""
-
-
-def test_older_data_becomes_projects(tmp_path):
+def test_data_of_another_version_is_left_alone(tmp_path):
+    client(tmp_path)
     with closing(sqlite3.connect(tmp_path / "harness.db")) as db:
-        db.executescript(OLD)
-    for _ in range(2):  # The second time there is nothing left to do.
-        store = Store(tmp_path / "harness.db")
-        new, old = store.projects()
-        assert [(p["id"], p["name"], sorted(p["files"]), p["settings"]) for p in (old, new)] == [
-            (2, "RC01", [2, 3], {"timeout_minutes": 7}),
-            (5, "RC02", [2, 3], {"timeout_minutes": 7}),
-        ]
-        assert (old["inputs"], new["inputs"]) == ({}, {"command": "last", "core": "M", "driver": 2})
-        assert [r["project_id"] for r in store.runs()] == [None, 5]
-        assert (store.coverage_ids(2), store.coverage_ids(5)) == ([1], [2, 3])
-    with closing(sqlite3.connect(tmp_path / "before-projects.db")) as db:
-        assert db.execute("SELECT count(*) FROM firmware").fetchone() == (2,)
-    assert client(tmp_path).get("/api/state").status_code == 200
+        db.execute("PRAGMA user_version=0")
+    with pytest.raises(WrongVersion, match="--data"):
+        client(tmp_path)
 
 
 @pytest.mark.parametrize("headers", [{"Origin": "https://evil.example"}, {"Host": "evil.example"}])

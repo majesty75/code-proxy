@@ -38,6 +38,7 @@ export function Proposal({ proposal: p, path, go }: Props) {
           <Badge tone={state.tone}>{state.text}</Badge>
           <small>
             #{p.id} · {KINDS[p.kind]}
+            {p.decided_by === 'loop' && ' · Approved by the loop'}
           </small>
         </div>
         {p.kind === 'command' && p.state !== 'rejected' && <Steps proposal={p} />}

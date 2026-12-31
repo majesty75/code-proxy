@@ -13,10 +13,12 @@ from ..configuration import Settings
 from ..coverage import Coverage
 from ..explain import Explainer
 from ..hub import Hub
+from ..imports import Imports
 from ..linker import Linker
 from ..narrator import Narrator
 from ..projects import Projects
 from ..runner import Runner
+from ..scope import Scope
 from ..store import Store
 from ..testwriter import TestWriter
 
@@ -28,6 +30,8 @@ class Services:
     hub: Hub
     projects: Projects
     coverage: Coverage
+    imports: Imports
+    scope: Scope
     agents: Agents
     explainer: Explainer
     linker: Linker
@@ -46,6 +50,15 @@ class Services:
 
     def settings(self, project_id: int) -> Settings:
         return Settings(**self.project(project_id)["settings"])
+
+    def delete_run(self, run_id: int) -> None:
+        """With the coverage it brought."""
+        if self.explainer.active and self.explainer.job["run_id"] == run_id:
+            raise HTTPException(409, "Stop the triage of this run first")
+        for coverage_id in self.store.coverage_of_run(run_id):
+            self.coverage.remove(coverage_id)
+        self.store.remove_run(run_id)
+        self.projects.changed()
 
     def require_idle(self) -> None:
         if self.runner.active_id:

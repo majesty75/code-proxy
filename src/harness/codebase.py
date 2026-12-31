@@ -10,6 +10,7 @@ import re
 from collections import defaultdict
 from functools import cache, cached_property
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 from . import codemap, sources
 from .coverage import Merged
@@ -23,6 +24,13 @@ MAX_SPAN = 200  # Lines per call.
 MAX_HIT_LINES = 40  # Of each search result.
 MAX_USES = 40  # Of each kind.
 MAX_LINKS = 60
+
+
+class Ways(NamedTuple):
+    """How a function can be entered."""
+
+    places: list[tuple]  # Coverage keys of the lines that call it or take its address.
+    open: bool  # It can also be entered from a place without coverage, such as a table of handlers.
 
 
 class CodeError(Exception):
@@ -621,6 +629,50 @@ class Codebase:
     @property
     def has_maps(self) -> bool:
         return bool(self._maps)
+
+    @property
+    def has_map(self) -> bool:
+        """Whether the AXF of this image is read."""
+        return bool(self._maps.get(self.image))
+
+    @cached_property
+    def ways_in(self) -> dict[tuple[str, str, int], Ways]:
+        """Of every function with a known way in, by module, name and entry as in the coverage.
+        One question for the whole image, because asking for each function takes too long."""
+        keys = {row["id"]: self._keys_at(row) for row in self._ask("SELECT * FROM function")}
+
+        @cache
+        def named(file: str) -> str:
+            return PurePosixPath((file or "").replace("\\", "/")).name.lower()
+
+        # TRACE32 and the AXF can write the same path in different ways.
+        lines: dict[tuple, list[tuple]] = defaultdict(list)
+        for id, own in keys.items():
+            for key in own:
+                lines[id, named(key[3]), key[4]].append(key)
+        places, open_ = defaultdict(set), set()
+        for link in self._ask("SELECT DISTINCT kind, source, target, file, line FROM link"):
+            source, target = link["source"], link["target"]
+            if link["kind"] == "indirect" or source == target:
+                continue
+            if link["kind"] == "table" or not keys.get(source):
+                open_.add(target)  # Nothing shows whether the table was used, or whether the caller ran.
+                continue
+            at = lines.get((source, named(link["file"]), link["line"]))
+            places[target].update(at or keys[source])
+        if self.has("firmware"):
+            for row in self._ask("SELECT base, function FROM name"):
+                for link in self.relations.by_target.get(row["base"], ()):
+                    at = self._keys.get(link["file"], {}).get(link["line"], ()) if link["function"] else ()
+                    places[row["function"]].update(at)
+                    if link["rule"] and not at:  # Such as a command that the host sends.
+                        open_.add(row["function"])
+        found: dict[tuple[str, str, int], Ways] = {}
+        for id in places.keys() | open_:
+            for own in {key[:3] for key in keys.get(id, ())}:
+                before = found.get(own, Ways([], False))
+                found[own] = Ways([*before.places, *places[id]], before.open or id in open_)
+        return found
 
     # Is the map complete?
 

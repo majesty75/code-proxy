@@ -25,11 +25,14 @@ from .coverage import Coverage, CoverageError
 from .demo import make_demo
 from .explain import Explainer
 from .hub import Hub
+from .imports import Imports
 from .linker import Linker
 from .narrator import Narrator
 from .projects import ProjectError, Projects
 from .recorder import Recorder
 from .runner import Run, Runner, StepFailed
+from .schema import WrongVersion
+from .scope import Scope
 from .store import Store
 from .testwriter import TestWriter
 from .triage import Triage
@@ -44,12 +47,7 @@ def build(data: Path, pipeline=None, window=None) -> Services:
     store, hub = Store(data / "harness.db"), Hub()
     files, coverage = Projects(store, hub, data), Coverage(store, data)
 
-    def owner(sha256: str) -> tuple[int, Path] | None:
-        file = store.file_by_hash("axf", sha256)
-        found = [p["id"] for p in store.projects() if file and file["id"] in p["axfs"].values()]
-        return (found[-1], files.path(file)) if found else None
-
-    coverage.upgrade(owner)
+    imports, scope = Imports(store, hub, coverage), Scope(store, coverage, files.code)
 
     def stored_file(kind: str, sha256: str) -> Path:
         file = store.file_by_hash(kind, sha256)
@@ -73,17 +71,31 @@ def build(data: Path, pipeline=None, window=None) -> Services:
     triage, narrator = Triage(store, coverage, files.code, coverage_changed), Narrator(agents)
     explainer = Explainer(hub, coverage, triage, agents)
     linker = Linker(hub, store, coverage, files, agents)
-    writer = TestWriter(hub, store, coverage, files, agents)
 
     def execute(run: Run) -> str:
         message = pipeline(run)
         if not demo and run.status == "done":
-            analyze(run, store, coverage, explainer)
+            analyze(run, store, coverage, explainer, scope)
         return message
 
     runner = Runner(store, hub, execute, demo, narrator)
+    writer = TestWriter(hub, store, coverage, files, agents, scope, runner)
     return Services(
-        data, store, hub, files, coverage, agents, explainer, linker, writer, narrator, runner, demo, window
+        data=data,
+        store=store,
+        hub=hub,
+        projects=files,
+        coverage=coverage,
+        imports=imports,
+        scope=scope,
+        agents=agents,
+        explainer=explainer,
+        linker=linker,
+        writer=writer,
+        narrator=narrator,
+        runner=runner,
+        demo=demo,
+        window=window,
     )
 
 
@@ -142,7 +154,10 @@ def main() -> None:
         pipeline.simulated = True
     windows: list = []
     data = args.data / "demo" if args.demo else args.data
-    app = create_app(data, pipeline, lambda: windows[0] if windows else None)
+    try:
+        app = create_app(data, pipeline, lambda: windows[0] if windows else None)
+    except WrongVersion as error:
+        raise SystemExit(str(error)) from None
     services = app.state.services
     server = uvicorn.Server(uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=1))
 

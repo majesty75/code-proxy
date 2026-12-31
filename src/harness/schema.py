@@ -1,9 +1,9 @@
-"""The database schema and the upgrades from older versions."""
+"""The database schema."""
 
-import json
 import sqlite3
 from pathlib import Path
 
+VERSION = 1  # Raise it whenever older data no longer fits, also for the values in it.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS runs (
@@ -119,6 +119,7 @@ CREATE TABLE IF NOT EXISTS test_proposals (
   kind TEXT NOT NULL,
   command TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'proposed',
+  decided_by TEXT NOT NULL DEFAULT '',
   created REAL NOT NULL,
   detail TEXT NOT NULL DEFAULT '{}'
 );
@@ -126,70 +127,17 @@ CREATE INDEX IF NOT EXISTS findings_by_axf ON findings (project_id, axf);
 """
 
 
+class WrongVersion(Exception):
+    """The data folder is from another version of the harness."""
+
+
 def prepare(db: sqlite3.Connection, path: Path) -> None:
-    """Creates what is missing and brings older data up to date. Safe to repeat."""
+    """Creates the tables of a new database. There are no upgrades, so an older one is left alone."""
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='runs'").fetchone():
+        if db.execute("PRAGMA user_version").fetchone()[0] != VERSION:
+            raise WrongVersion(
+                f"The data in {path.parent} is from another version of the harness, which cannot be read. "
+                "Rename this folder, or choose a new one with --data"
+            )
     db.executescript(SCHEMA)
-    _add_column(db, "runs", "result", "TEXT NOT NULL DEFAULT '{}'")
-    _add_column(db, "projects", "tester_root", "TEXT NOT NULL DEFAULT ''")
-    _add_column(db, "runs", "project_id", "INTEGER REFERENCES projects(id)")
-    _add_column(db, "coverage_runs", "project_id", "INTEGER REFERENCES projects(id)")
-    _add_column(db, "usage_attempts", "agent", "TEXT NOT NULL DEFAULT 'triage'")
-    if db.execute("SELECT 1 FROM sqlite_master WHERE name='firmware'").fetchone():
-        backup = path.with_name("before-projects.db")
-        if not backup.exists():
-            db.execute("VACUUM INTO ?", (str(backup),))
-        db.execute("BEGIN")
-        try:
-            _firmware_to_projects(db)
-            db.execute("COMMIT")
-        except BaseException:
-            db.execute("ROLLBACK")
-            raise
-
-
-def _add_column(db: sqlite3.Connection, table: str, name: str, kind: str) -> None:
-    if name not in {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}:
-        db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
-
-
-def _firmware_to_projects(db: sqlite3.Connection) -> None:
-    """Older versions had one list of firmware, files and runs, and one set of settings.
-    Every firmware becomes a project."""
-    kept = {row["key"]: json.loads(row["value"]) for row in db.execute("SELECT key, value FROM kv")}
-    settings, picked = kept.get("settings", {}), kept.get("selection", {})
-    stored = db.execute("SELECT id, kind, sha256 FROM files ORDER BY id DESC").fetchall()
-    files = [file["id"] for file in stored if file["kind"] != "axf"]
-    hashes = {file["id"]: file["sha256"] for file in stored}
-    owner: dict[str, int] = {}  # Project of an AXF. The oldest one, if several use it.
-    for old in db.execute("SELECT * FROM firmware ORDER BY id").fetchall():
-        chosen = picked.get("firmware") == old["id"]
-        inputs = {k: v for k, v in picked.items() if k != "firmware"} if chosen else {}
-        db.execute(
-            "INSERT INTO projects (id, name, source_root, axfs, files, settings, inputs, prepared)"
-            " VALUES (?,?,?,?,?,?,?,?)",
-            (
-                old["id"],
-                old["name"],
-                old["source_root"],
-                old["axfs"],
-                json.dumps(files),
-                json.dumps(settings),
-                json.dumps(inputs),
-                old["prepared"],
-            ),
-        )
-        for file_id in json.loads(old["axfs"]).values():
-            owner.setdefault(hashes.get(file_id, ""), old["id"])
-    # A simulated run may have had no firmware. It stays in the database without a project.
-    db.execute(
-        "UPDATE runs SET project_id = (SELECT id FROM projects"
-        " WHERE id = json_extract(runs.inputs, '$.picked.firmware')) WHERE project_id IS NULL"
-    )
-    for sha, project_id in owner.items():
-        db.execute(
-            "UPDATE coverage_runs SET project_id = coalesce("
-            "(SELECT project_id FROM runs WHERE runs.id = run_id), ?) WHERE axf = ? AND project_id IS NULL",
-            (project_id, sha),
-        )
-    db.execute("DROP TABLE firmware")
-    db.execute("DELETE FROM kv WHERE key IN ('settings', 'selection')")
+    db.execute(f"PRAGMA user_version={VERSION}")

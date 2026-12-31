@@ -65,7 +65,7 @@ export function App() {
         return proposal ? (
           <ProposedRun {...props} id={Number(proposal[1])} />
         ) : (
-          <NewRun {...props} previous={runs.find((r) => String(r.id) === filter)} />
+          <NewRun {...props} previous={runs.find((r) => String(r.id) === filter && !r.inputs.imported)} />
         )
       }
       case 'tests':
@@ -80,7 +80,7 @@ export function App() {
           />
         )
       case 'history':
-        return <History runs={runs} go={go} filter={filter} />
+        return <History project={project} runs={runs} go={go} filter={filter} />
       case 'review':
       case 'coverage':
         return (
@@ -120,6 +120,10 @@ export function App() {
             steps={state.steps}
             events={events}
             go={go}
+            coverage={'projects/' + project.id + '/coverage/' + run.inputs.core}
+            limit={project.settings.triage.limit}
+            version={version}
+            busy={state.explain?.state === 'running'}
             job={job?.run_id === run.id ? job : null}
           />
         ) : (

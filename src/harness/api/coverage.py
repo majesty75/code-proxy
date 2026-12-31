@@ -1,21 +1,19 @@
-"""Coverage browsing, imports, explanations and human review."""
+"""Coverage browsing, explanations and human review."""
 
 import re
-import tempfile
 import time
 from collections import Counter
 from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
 from .. import report
+from ..analysis import follow
 from ..configuration import Identifier
 from ..runner import Busy
 from .contracts import Chosen, Explain, Review
-from .preflight import require_core
 from .services import Services
 
 
@@ -48,12 +46,36 @@ def routes(services: Services) -> APIRouter:
 
     @router.get("/api/projects/{project_id}/coverage/{view}")
     def get_modules(project_id: int, view: Identifier, q: str = "", cause: str = ""):
-        """cause: only what has lines with this category. OPEN is not explained yet, REVIEW waits for a person."""
+        """cause: only what has lines with this category. OPEN is not triaged yet, REVIEW waits for a person."""
         return coverage.modules(project_id, view, covered(project_id, view), q, cause)
 
     @router.get("/api/projects/{project_id}/coverage/{view}/functions")
     def get_functions(project_id: int, view: Identifier, module: str, q: str = "", cause: str = ""):
         return coverage.functions(project_id, view, covered(project_id, view), module, q, cause)
+
+    def in_place(found: list[dict], place: dict) -> list[dict]:
+        return [g for g in found if all(g[key] == value for key, value in place.items())]
+
+    def require_run(project_id: int, view: str, run_id: int | None) -> dict | None:
+        """A run whose coverage is part of this view."""
+        if run_id is None:
+            return None
+        run = store.run(run_id)
+        if not run or run["project_id"] != project_id:
+            raise HTTPException(404, "Run not found")
+        members = services.settings(project_id).views()[view]
+        if not store.coverage_of_run(run_id) or run["inputs"]["core"] not in members:
+            raise HTTPException(422, f"Run #{run_id} has no coverage in {view}")
+        if run["status"] == "running":
+            raise HTTPException(409, "Wait until this run has ended")
+        return run
+
+    @router.get("/api/projects/{project_id}/coverage/{view}/scope")
+    def get_scope(project_id: int, view: Identifier, run: int | None = None):
+        """How many gaps are worth explaining, and what leaves out the others."""
+        axf = covered(project_id, view)
+        require_run(project_id, view, run)
+        return services.scope.figures(services.project(project_id), view, axf, run)
 
     @router.get("/api/projects/{project_id}/coverage/{view}/gaps")
     def get_gaps(
@@ -64,20 +86,26 @@ def routes(services: Services) -> APIRouter:
         offset: int = Query(0, ge=0),
         review: bool = False,
         priority: bool = False,
+        viable: bool = False,
+        run: int | None = None,
         file: str | None = None,
         module: str | None = None,
         function: str | None = None,
         entry: int | None = None,
     ):
-        """In the order in which they are worth explaining. file, or module, function and entry: only the gaps there."""
-        found = coverage.gap_list(project_id, view, covered(project_id, view))
+        """In the order in which they are worth explaining. file, or module, function and entry: only the gaps there.
+        viable: only gaps that no reason leaves out, and with run only those next to what it executed."""
+        axf = covered(project_id, view)
+        require_run(project_id, view, run)
+        found = services.scope.gaps(services.project(project_id), view, axf, run)
         policy = services.settings(project_id).triage
         for gap in found:
             category = (gap["finding"] or {}).get("category")
             gap["importance"] = policy.importance(category) if category else None
         place = {"file": file, "module": module, "function": function, "entry": entry}
-        place = {key: value for key, value in place.items() if value is not None}
-        found = [g for g in found if all(g[key] == value for key, value in place.items())]
+        found = in_place(found, {key: value for key, value in place.items() if value is not None})
+        if viable:
+            found = [g for g in found if not g["left_out"]]
         if review:
             found = [g for g in found if (g["finding"] or {}).get("to_review")]
         if priority:
@@ -114,27 +142,29 @@ def routes(services: Services) -> APIRouter:
 
     @router.post("/api/projects/{project_id}/coverage/{view}/explain", status_code=201)
     def explain(request: Request, project_id: int, view: Identifier, new: Explain):
-        """Starts the triage agent. Gaps whose answer a person rejected are only asked again for their function."""
+        """Starts the triage agent. In a place that a person chose, every gap without a reason counts,
+        also one whose answer was rejected."""
         project, axf = services.project(project_id), covered(project_id, view)
-        one = new.entry is not None
-        rejected = {
-            f["gap"]
-            for f in store.findings(project_id, axf)
-            if f["author"] == "agent" and f["review"] == "rejected"
-        }
-        gaps = [
-            g
-            for g in coverage.gap_list(project_id, view, axf)
-            if not one or (g["module"], g["function"], g["entry"]) == (new.module, new.function, new.entry)
-        ]
+        run = require_run(project_id, view, new.run)
+        gaps = in_place(coverage.gap_list(project_id, view, axf), new.place)
         if not gaps:
             raise HTTPException(
                 422,
                 "There is no gap to explain. A line that did not run is a gap only after a complete recording",
             )
-        found = [g for g in gaps if not g["finding"] and (one or g["id"] not in rejected)]
+        if new.place:
+            found = [g for g in gaps if not g["finding"]]
+        else:
+            found = services.scope.work(project, view, axf, new.run)
         if not found:
-            raise HTTPException(422, "Every gap has a reason already, or its answer was rejected")
+            left = services.scope.figures(project, view, axf, new.run)["left_out"]
+            if new.place or not left:
+                raise HTTPException(422, "Every gap has a reason already, or its answer was rejected")
+            raise HTTPException(
+                422,
+                f"No open gap lies next to code that {f'run #{new.run}' if new.run else 'a recording'} executed."
+                " Choose a file or function to explain its gaps anyway",
+            )
         chosen = services.settings(project_id).triage
         try:
             return explainer.start(
@@ -143,11 +173,20 @@ def routes(services: Services) -> APIRouter:
                 axf,
                 found[: new.limit],
                 f"http://127.0.0.1:{request.url.port}",
-                chosen.model.strip(),
-                chosen.minutes,
+                chosen,
+                new.run,
+                follow(run["id"], store, services.hub, coverage) if run else None,
             )
         except Busy:
             raise HTTPException(409, "The triage agent is still busy") from None
+
+    @router.get("/api/explain/gaps/{gap}")
+    def followed(gap: str):
+        """What the agent thought and did for one gap of the current or last job, oldest first."""
+        steps = explainer.steps(gap)
+        if steps is None:
+            raise HTTPException(404, "This gap is not part of the last triage")
+        return steps
 
     @router.post("/api/explain/stop", status_code=202)
     def stop_explaining():
@@ -161,7 +200,7 @@ def routes(services: Services) -> APIRouter:
         if not finding:
             raise HTTPException(404, "Finding not found")
         if finding["author"] == "person" and new.accept:
-            raise HTTPException(422, "Only an agent classification can be accepted")
+            raise HTTPException(422, "Only an answer of the agent can be accepted")
         store.review_finding(finding_id, "accepted" if new.accept else "rejected")
         services.coverage_changed()
 
@@ -205,36 +244,14 @@ def routes(services: Services) -> APIRouter:
             raise HTTPException(404, "No coverage for this function")
         return parts
 
-    @router.post("/api/projects/{project_id}/coverage", status_code=201)
-    async def import_coverage(
-        request: Request, project_id: int, core: Identifier, name: str, complete: bool = False
-    ):
-        """The request body is the XML file."""
-        image = require_core(services.settings(project_id), core)
-        axf = axf_of(project_id, image)
-        if not axf:
-            raise HTTPException(422, f"This project has no {image} AXF file, which core {core} needs")
-        with tempfile.TemporaryDirectory(dir=services.data, prefix="import-") as folder:
-            export = Path(folder, "export.xml")
-            with await run_in_threadpool(export.open, "wb") as out:
-                async for part in request.stream():
-                    await run_in_threadpool(out.write, part)
-            added = await run_in_threadpool(
-                coverage.add,
-                project_id,
-                export,
-                services.projects.path(axf),
-                axf["sha256"],
-                core,
-                name.strip() or "Unnamed",
-                complete,
-            )
-        services.coverage_changed()
-        return added
-
     @router.delete("/api/coverage/{coverage_id}")
     def remove_coverage(coverage_id: int):
-        coverage.remove(coverage_id)
+        """An imported run is nothing without its coverage, so it goes too."""
+        run = store.run_of_coverage(coverage_id)
+        if run and run["inputs"].get("imported"):
+            services.delete_run(run["id"])
+        else:
+            coverage.remove(coverage_id)
         services.coverage_changed()
 
     return router

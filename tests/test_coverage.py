@@ -18,7 +18,6 @@ from harness.coverage import (
     read_export,
     unpack,
 )
-from harness.store import Store
 
 SAMPLE = FIXTURES / "sample_FCore.axf"
 SOURCE = r"D:\build\RELEASE\src\main.cpp"
@@ -97,7 +96,7 @@ def c(tmp_path):
 
 def add(c, data, core="F", **params):
     return c.post(
-        f"/api/projects/{c.project}/coverage", params={"core": core, "name": "x"} | params, content=data
+        f"/api/projects/{c.project}/runs/import", params={"core": core, "name": "x"} | params, content=data
     )
 
 
@@ -190,8 +189,8 @@ def test_a_miss_needs_a_complete_recording(c):
 def test_runs_are_merged(c):
     first = add(
         c, export(with_states("ok", "never", "never", "never", "never", "never")), complete=True
-    ).json()["id"]
-    second = add(c, export(with_states("ok", "partial", "ok", "never", "never", "never"))).json()["id"]
+    ).json()["coverage"]
+    second = add(c, export(with_states("ok", "partial", "ok", "never", "never", "never"))).json()["coverage"]
     assert total(c) == (2, 1, 1, 2)
     assert [(r["id"], r["hits"], r["new"]) for r in summary(c)["runs"]] == [(second, 3, 2), (first, 1, 1)]
     by_line = lines(c)[1]
@@ -227,7 +226,7 @@ def test_joining_two_results():
 
 
 def test_the_same_export_counts_once_and_is_kept(c, tmp_path):
-    first = add(c, export()).json()["id"]
+    first = add(c, export()).json()["coverage"]
     again = add(c, export())
     assert again.status_code == 422 and "already imported" in again.json()["detail"]
     assert len(list((tmp_path / "coverage").iterdir())) == 1
@@ -349,16 +348,3 @@ def test_finds_source_by_the_end_of_its_build_path(tmp_path):
     assert moved(root / "ATL", r"D:\x\ATL\Map\a.cpp") == (r"D:\x", str(root))
     assert moved(root, r"D:\x\Other\b.cpp") is None  # Only the name is the same.
     assert find_source(root / "ATL", "D:/x/../outside.cpp") is None
-
-
-def test_coverage_of_the_first_version_is_read_again(c, tmp_path):
-    add(c, export(), complete=True)
-    store = Store(tmp_path / "harness.db")
-    store._db.executescript("""
-        CREATE TABLE measurements AS SELECT id, axf, core, name, complete, sha256, run_id FROM coverage_runs;
-        CREATE TABLE blocks (axf);
-        DELETE FROM coverage_runs; DELETE FROM coverage_blocks;""")
-    again = client(tmp_path)
-    assert again.project == c.project
-    assert total(again) == (2, 1, 1, 2)
-    assert Store(tmp_path / "harness.db").old_measurements() == []

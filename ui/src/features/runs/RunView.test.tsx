@@ -3,7 +3,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 import type { Navigate } from '../../app/navigation'
-import type { EvidenceRow, Result, Run, RunEvent, Sample } from '../../lib/api'
+import type { EvidenceRow, Job, Result, Run, RunEvent, Sample } from '../../lib/api'
 import { calls, serve } from '../../test/dom'
 import { event, receipt, run, STEPS } from '../../test/fixtures'
 import { RunView } from './RunView'
@@ -17,7 +17,7 @@ const row = (values: Partial<EvidenceRow>): EvidenceRow => ({
   entry: 4096,
   file: 'D:\\build\\src\\main.cpp',
   lines: [7, 8],
-  category: 'ERROR_RECOVERY',
+  category: 'FAULT_INJECTION',
   importance: 90,
   confidence: 'high',
   to_review: false,
@@ -37,7 +37,7 @@ const result: Result = {
     unexplained: 1,
     to_review: 0,
     categories: [
-      { category: 'HOST_TEST_GAP', gaps: 2, lines: 9, importance: 77 },
+      { category: 'GENUINE_TEST_GAP', gaps: 2, lines: 9, importance: 77 },
       { category: 'OPEN', gaps: 1, lines: 2, importance: null },
     ],
   },
@@ -60,7 +60,7 @@ const result: Result = {
 }
 const go = vi.fn<Navigate>()
 
-function open(r: Run, more: { events?: RunEvent[]; samples?: Sample[] } = {}) {
+function open(r: Run, more: { events?: RunEvent[]; samples?: Sample[]; job?: Job } = {}) {
   render(
     <RunView
       run={r}
@@ -68,7 +68,11 @@ function open(r: Run, more: { events?: RunEvent[]; samples?: Sample[] } = {}) {
       events={more.events ?? []}
       samples={more.samples ?? []}
       go={go}
-      job={null}
+      job={more.job ?? null}
+      coverage="projects/1/coverage/F"
+      limit={10}
+      version={1}
+      busy={more.job?.state === 'running'}
       reviewed={3}
       baseline={{ manual: 30, assisted: 10, stages: {} }}
       rates={{ currency: 'USD', input: 2, cached: 1, output: 10 }}
@@ -224,4 +228,102 @@ it('confirms a stop, and asks first when it would lose the recording', async () 
   await user.click(tab('Stop run'))
   expect(asked).toHaveBeenCalledOnce()
   asked.mockRestore()
+})
+
+const scope = { total: 9, explained: 1, rejected: 0, viable: 3, left_out: { elsewhere: 2, follows: 3 } }
+
+it('explains the gaps next to what one run executed', async () => {
+  serve({ 'GET projects/1/coverage/F/scope': scope })
+  const { user } = open(run({ result }))
+  expect(await screen.findByText('3 of 8 open gaps')).toBeTruthy()
+  expect(calls[0].path).toBe('projects/1/coverage/F/scope?run=7')
+  await user.click(screen.getByText('Why 5 are left out'))
+  expect(screen.getByRole('cell', { name: 'Not next to this run' })).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Explain 3 gaps' }))
+  expect(calls.at(-1)).toMatchObject({ path: 'projects/1/coverage/F/explain', body: { run: 7, limit: 10 } })
+})
+
+const gap = (id: string, values: Partial<Job['gaps'][number]>): Job['gaps'][number] => ({
+  id,
+  module: 'main',
+  function: id + '(int)',
+  lines: 2,
+  state: 'waiting',
+  text: '',
+  doing: '',
+  steps: 0,
+  ...values,
+})
+const triaging = (gaps: Job['gaps'], values: Partial<Job> = {}): Job => ({
+  usage: receipt(),
+  run_id: 7,
+  id: 1,
+  project_id: 1,
+  view: 'F',
+  state: 'running',
+  message: '',
+  gaps,
+  ...values,
+})
+
+it('shows the reasoning about the gaps that are explained at the same time', async () => {
+  serve({
+    'GET projects/1/coverage/F/scope': scope,
+    'GET explain/gaps/hot': [
+      { at: 1, kind: 'thought', text: 'Who calls it?' },
+      { at: 2, kind: 'tool', text: 'grep', arguments: '{"pattern": "hot"}', answer: '{"hits": 3}' },
+    ],
+    'GET explain/gaps/cold': [{ at: 1, kind: 'thought', text: 'The flag is never set.' }],
+  })
+  const { user } = open(run({ result }), {
+    job: triaging([
+      gap('done', { state: 'done', steps: 4 }),
+      gap('hot', { state: 'running', doing: 'Reading the gap', steps: 2 }),
+      gap('cold', { state: 'running', doing: 'Searching for flag', steps: 1 }),
+      gap('later', {}),
+    ]),
+  })
+  expect(screen.getByText(/2 gaps at the same time/, { selector: 'p' })).toBeTruthy()
+  expect(await screen.findByText('Who calls it?')).toBeTruthy() // The first one at work.
+  await user.click(screen.getByText('grep'))
+  expect(screen.getByLabelText('Answer').textContent).toBe('{"hits": 3}')
+  await user.click(screen.getByRole('button', { name: /cold\(int\)/ }))
+  expect(await screen.findByText('The flag is never set.')).toBeTruthy()
+  expect(screen.queryByText('Who calls it?')).toBeNull()
+  await user.click(screen.getByRole('button', { name: /later\(int\)/ }))
+  expect(screen.getByText('The agent has not started on this gap')).toBeTruthy()
+})
+
+it('says when a model sends no reasoning', async () => {
+  serve({
+    'GET projects/1/coverage/F/scope': scope,
+    'GET explain/gaps/hot': [{ at: 2, kind: 'tool', text: 'get_gap', arguments: '', answer: '{}' }],
+  })
+  open(run({ result }), { job: triaging([gap('hot', { state: 'done', steps: 1 })], { state: 'done' }) })
+  expect(await screen.findByText(/sent no reasoning/)).toBeTruthy()
+})
+
+it('shows an imported run with only its coverage', async () => {
+  serve({ 'GET projects/1/coverage/F/scope': scope })
+  const inputs = { core: 'F', command: 'Night test', imported: true, file: 'fcore.xml' }
+  const events = [event(1, { step: 'coverage', kind: 'start' }), event(2, { step: 'coverage', kind: 'done' })]
+  const { user, tab } = open(run({ inputs, result: { coverage: result.coverage, verdict: 'accept' } }), {
+    events,
+  })
+  expect(screen.getByText('Imported')).toBeTruthy()
+  const phases = within(screen.getByRole('list', { name: 'Progress' })).getAllByRole('listitem')
+  expect(phases.filter((p) => p.textContent?.includes('Skipped'))).toHaveLength(phases.length - 1)
+  expect(screen.queryByRole('button', { name: 'Trace monitor' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Use again' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Delete run' })).toBeTruthy()
+  await user.click(tab('Artifacts'))
+  expect(screen.getByText('fcore.xml')).toBeTruthy()
+})
+
+it('keeps the triage step at work after the run has ended', () => {
+  const job = triaging([gap('hot', { state: 'running', doing: 'Reading the gap' })])
+  open(run({ result }), { job, events: [event(1, { step: 'triage', kind: 'start' })] })
+  expect(screen.getByText('Triage · F · run #7')).toBeTruthy()
+  const phase = within(screen.getByRole('list', { name: 'Progress' })).getByText('Triage')
+  expect(phase.closest('li')?.className).toBe('active')
 })

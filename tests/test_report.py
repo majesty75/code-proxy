@@ -43,7 +43,7 @@ def report(c, **params):  # noqa: F811
 
 def test_the_reports(c):  # noqa: F811
     session(c)("record_finding", finding=FINDING)
-    choose(c, gaps(c)[1]["id"], "BACKGROUND", '=1+1 <script>alert("x")</script>')
+    choose(c, gaps(c)[1]["id"], "BACKGROUND_IDLE", '=1+1 <script>alert("x")</script>')
     page = report(c)
     assert re.fullmatch(
         r'attachment; filename="coverage-[\w.-]+-F-[\d-]+\.html"', page.headers["content-disposition"]
@@ -62,11 +62,11 @@ def test_the_reports(c):  # noqa: F811
     assert book.sheetnames == ["Summary", "Modules", "Functions", "Gaps", "Recordings"]
     first, second, third = ([cell.value for cell in row] for row in book["Gaps"].iter_rows(min_row=2))
     assert (
-        first[1:8] == ["hot(int)", "main.cpp", 7, 8, 2, "Missing host test", "No test sends more than 3."]
+        first[1:8] == ["hot(int)", "main.cpp", 7, 8, 2, "Genuine test gap", "No test sends more than 3."]
         and first[-1] == "Waits for a review"
     )
     assert second[7].startswith("=1+1") and book["Gaps"]["H3"].data_type == "s"  # Text and no formula.
-    assert third[6] == "Not explained yet"
+    assert third[6] == "Not triaged yet"
     (module,) = book["Modules"].iter_rows(min_row=2, values_only=True)
     assert module == ("main", 2, 0.5, 10, 5, 0, 5, 0, 0.5)
     assert not any(

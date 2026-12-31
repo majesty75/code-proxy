@@ -7,6 +7,7 @@ So a backend only has to let a model call tools, and never has to read an answer
 import hashlib
 import re
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -82,9 +83,12 @@ class Toolbox:
         agent: Agent,
         target: Target,
         progress: Callable[[str, dict], None] = lambda tool, arguments: None,
+        answered: Callable[[str, dict, dict | str, float], None] = lambda tool, arguments, answer, at: None,
     ):
+        """progress: is told of a valid call before it is answered. answered: of every call afterwards, with
+        the answer, or the text of a refusal, and when it began in Unix seconds."""
         self.agent, self.calls = agent, 0
-        self._target, self._progress = target, progress
+        self._target, self._progress, self._answered = target, progress, answered
         self._tools = {tool.name: tool for tool in agent.tools}
 
     @property
@@ -92,6 +96,16 @@ class Toolbox:
         return self._target.saved is not None
 
     def call(self, name: str, arguments: dict) -> dict:
+        at = time.time()
+        try:
+            answer = self._answer(name, arguments)
+        except ToolError as e:
+            self._answered(name, arguments, str(e), at)
+            raise
+        self._answered(name, arguments, answer, at)
+        return answer
+
+    def _answer(self, name: str, arguments: dict) -> dict:
         tool, final = self._tools.get(name), self.agent.final
         if not tool:
             raise ToolError(f"Unknown tool {name}")
@@ -125,6 +139,9 @@ class Work:
     seconds: float
     stop: threading.Event
     used: Callable[[dict], None]  # Takes the tokens so far, as in NO_RECEIPT. Never a difference.
+    # Takes what the model says, a finished part at a time: "thought" or "text", the words, and when in
+    # Unix seconds. It is only shown. Not every model shows its reasoning.
+    said: Callable[[str, str, float], None]
     # Only for a backend that runs the tools in another process: the harness answers them below
     # <address>/api/agents/<token>. Any other backend calls tools.call() directly.
     address: str

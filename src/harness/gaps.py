@@ -7,38 +7,41 @@ new gap without an explanation, because the old reason no longer holds for it.
 import hashlib
 from typing import NamedTuple
 
-# Every line that did not run has one category. A person or the triage agent chooses these for a missed line.
-CHOSEN = (
-    "HOST_TEST_GAP",
-    "STATE_DEPENDENT",
-    "BACKGROUND",
-    "EXPECTED_NOT_OBSERVED",
-    "ERROR_RECOVERY",
-    "POWER_OR_BOOT",
-    "DEVICE_VARIANT",
-    "DEAD_CODE_CANDIDATE",
-    "UNKNOWN",
-)
-# The harness sets these for an unknown line.
-NOT_RECORDED, OVERLAY, UNRELIABLE = "CORE_UNMEASURED", "OVERLAY_UNRESOLVED", "TRACE_UNRELIABLE"
-OPEN = "OPEN"  # Missed and not explained yet.
-ALWAYS_REVIEW = {"UNKNOWN", "EXPECTED_NOT_OBSERVED", "DEAD_CODE_CANDIDATE"}
+# The triage agent gives a gap one of these, and a person can overrule it. No rule in code does. Name and next step. The same as in ui/src/lib/categories.json.
+CATEGORIES = {
+    "BACKGROUND_IDLE": ("Background / idle code", "Record the device while no test runs"),
+    "INIT_BOOT": ("Init / boot code", "Record a power cycle with a separate method"),
+    "CONFIG_DISABLED": ("Config-disabled in build", "Nothing to test in this configuration"),
+    "EMULATOR_ONLY": ("Emulator / model-only", "Nothing to test on the board"),
+    "DEAD_CODE": ("Dead code", "Ask the code owner whether it can go"),
+    "FAULT_INJECTION": ("Fault-injection-required", "Inject the error with a test that can do it"),
+    "LOAD_PERFORMANCE": ("Load / performance-only", "Add queue depth, stress or time"),
+    "TEST_HARNESS_ONLY": ("Test-harness-only (FW)", "Leave it out of the product figures"),
+    "DEBUG": ("Debug / instrumentation", "Leave it out of the product figures"),
+    "UNATTRIBUTABLE": ("Unattributable (no FW flow mapped)", "Find out which command leads to this code"),
+    "UNIT_TEST_COVERED": ("Unit-test-covered elsewhere", "Check that the unit test still runs"),
+    "TRACE_QUALITY": ("Trace-quality suspect", "Check the trace and record again"),
+    "GENUINE_TEST_GAP": ("Genuine test gap", "Write or extend a test"),
+}
+FALLBACK = "GENUINE_TEST_GAP"  # Always allowed, so that the agent has an answer when no other one fits.
+# The harness records nothing that would prove these, so a person has a look even at a sure answer.
+ALWAYS_REVIEW = {
+    "BACKGROUND_IDLE",
+    "INIT_BOOT",
+    "DEAD_CODE",
+    "UNATTRIBUTABLE",
+    "UNIT_TEST_COVERED",
+    "TRACE_QUALITY",
+}
+# No condition in the source has to control entry to these.
+NO_CONDITION = {"DEAD_CODE", "UNATTRIBUTABLE", "TRACE_QUALITY"}
 CONFIDENCE = ("high", "medium", "low")
-# Name and next step, for reports. The same as in ui/src/lib/categories.json.
+# What a line is before the agent has looked at it. These are no categories.
+OPEN, NOT_MEASURED = "OPEN", "NOT_MEASURED"
 TITLES = {
-    OPEN: ("Not explained yet", "Find out why it did not run"),
-    "HOST_TEST_GAP": ("Missing host test", "Write a test"),
-    "STATE_DEPENDENT": ("Needs a device state", "Add setup steps, such as filling the device"),
-    "BACKGROUND": ("Background work", "Add idle time or load"),
-    "EXPECTED_NOT_OBSERVED": ("Test should have reached it", "Check the test and the trace"),
-    "ERROR_RECOVERY": ("Error handling", "Inject the error"),
-    "POWER_OR_BOOT": ("Power loss or boot", "Use a separate method. Attaching after boot cannot record it"),
-    "DEVICE_VARIANT": ("Hardware or NAND variant", "Run on that hardware"),
-    "DEAD_CODE_CANDIDATE": ("Possibly dead code", "Ask the code owner"),
-    NOT_RECORDED: ("Core not recorded", "Record that core"),
-    OVERLAY: ("Overlay unclear", "Finish the overlay test first"),
-    UNRELIABLE: ("No complete recording", "Record again without errors"),
-    "UNKNOWN": ("Reason unknown", "An engineer looks at it"),
+    OPEN: ("Not triaged yet", "Run triage"),
+    **CATEGORIES,
+    NOT_MEASURED: ("Not measured", "Needs a complete recording, or the overlay test"),
 }
 
 

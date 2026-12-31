@@ -78,8 +78,8 @@ it('evaluates independent labels in the browser', async () => {
   show(insights())
   await user.click(screen.getByRole('button', { name: 'Triage quality' }))
   const labels = [
-    { id: 'a', reference: 'BACKGROUND', prediction: 'BACKGROUND', confidence: 'high' },
-    { id: 'b', reference: 'BACKGROUND', prediction: 'DEAD_CODE_CANDIDATE', confidence: 'high' },
+    { id: 'a', reference: 'BACKGROUND_IDLE', prediction: 'BACKGROUND_IDLE', confidence: 'high' },
+    { id: 'b', reference: 'BACKGROUND_IDLE', prediction: 'DEAD_CODE', confidence: 'high' },
   ]
   const input = screen.getByLabelText('Adjudicated pilot JSON')
   await user.upload(input, new File([JSON.stringify(labels)], 'pilot.json', { type: 'application/json' }))
@@ -135,8 +135,8 @@ it('explains how to record checks when there are none', async () => {
 it('starts an empty project with its next step', async () => {
   const go = vi.fn<Navigate>()
   render(<Overview project={project()} runs={[]} data={insights()} go={go} />)
-  await userEvent.click(screen.getByRole('button', { name: 'Import coverage' }))
-  expect(go).toHaveBeenCalledWith('coverage')
+  await userEvent.click(screen.getByRole('button', { name: 'Open test runs' }))
+  expect(go).toHaveBeenCalledWith('history')
 })
 
 it('leads from the coverage trend to the run behind it', async () => {

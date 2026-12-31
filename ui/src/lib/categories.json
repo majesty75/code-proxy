@@ -1,54 +1,88 @@
 {
   "OPEN": {
-    "title": "Not explained yet",
-    "next": "Find out why it did not run"
+    "title": "Not triaged yet",
+    "next": "Run triage"
   },
-  "HOST_TEST_GAP": {
-    "title": "Missing host test",
-    "next": "Write a test"
+  "BACKGROUND_IDLE": {
+    "title": "Background / idle code",
+    "next": "Record the device while no test runs",
+    "meaning": "Runs with no test running.",
+    "signal": "Reached only from the idle loop, a timer or background work."
   },
-  "STATE_DEPENDENT": {
-    "title": "Needs a device state",
-    "next": "Add setup steps, such as filling the device"
+  "INIT_BOOT": {
+    "title": "Init / boot code",
+    "next": "Record a power cycle with a separate method",
+    "meaning": "Power-on and reset path.",
+    "signal": "Reached only from the reset handler or start-up code, before the trace starts."
   },
-  "BACKGROUND": {
-    "title": "Background work",
-    "next": "Add idle time or load"
+  "CONFIG_DISABLED": {
+    "title": "Config-disabled in build",
+    "next": "Nothing to test in this configuration",
+    "meaning": "Feature switched off in the test firmware.",
+    "signal": "Build config macros, and functions that the build reduced to a stub."
   },
-  "EXPECTED_NOT_OBSERVED": {
-    "title": "Test should have reached it",
-    "next": "Check the test and the trace"
+  "EMULATOR_ONLY": {
+    "title": "Emulator / model-only",
+    "next": "Nothing to test on the board",
+    "meaning": "Runs only on an emulator, FPGA or virtual platform.",
+    "signal": "Platform #ifdefs and code that detects the board."
   },
-  "ERROR_RECOVERY": {
-    "title": "Error handling",
-    "next": "Inject the error"
+  "DEAD_CODE": {
+    "title": "Dead code",
+    "next": "Ask the code owner whether it can go",
+    "meaning": "Unreachable from real entry points.",
+    "signal": "No caller, table or function pointer in the call graph, and no coverage."
   },
-  "POWER_OR_BOOT": {
-    "title": "Power loss or boot",
-    "next": "Use a separate method. Attaching after boot cannot record it"
+  "FAULT_INJECTION": {
+    "title": "Fault-injection-required",
+    "next": "Inject the error with a test that can do it",
+    "meaning": "ECC, defect, power-loss and thermal recovery paths.",
+    "signal": "Callers under an error path, and tests that inject errors."
   },
-  "DEVICE_VARIANT": {
-    "title": "Hardware or NAND variant",
-    "next": "Run on that hardware"
+  "LOAD_PERFORMANCE": {
+    "title": "Load / performance-only",
+    "next": "Add queue depth, stress or time",
+    "meaning": "Reachable only under high queue depth, timing or stress.",
+    "signal": "Conditions on queues, timing or resources in the source."
   },
-  "DEAD_CODE_CANDIDATE": {
-    "title": "Possibly dead code",
-    "next": "Ask the code owner"
+  "TEST_HARNESS_ONLY": {
+    "title": "Test-harness-only (FW)",
+    "next": "Leave it out of the product figures",
+    "meaning": "Test firmware hooks that only serve the tester.",
+    "signal": "Symbols and sections that only the tester uses."
   },
-  "CORE_UNMEASURED": {
-    "title": "Core not recorded",
-    "next": "Record that core"
+  "DEBUG": {
+    "title": "Debug / instrumentation",
+    "next": "Leave it out of the product figures",
+    "meaning": "Debug output, trace hooks and diagnostic logging.",
+    "signal": "Logging and diagnostic functions in the source."
   },
-  "OVERLAY_UNRESOLVED": {
-    "title": "Overlay unclear",
-    "next": "Finish the overlay test first"
+  "UNATTRIBUTABLE": {
+    "title": "Unattributable (no FW flow mapped)",
+    "next": "Find out which command leads to this code",
+    "meaning": "No test case maps to this firmware flow.",
+    "signal": "Protocol-only code or a stub, with no command or message that leads to it."
   },
-  "TRACE_UNRELIABLE": {
-    "title": "No complete recording",
-    "next": "Record again without errors"
+  "UNIT_TEST_COVERED": {
+    "title": "Unit-test-covered elsewhere",
+    "next": "Check that the unit test still runs",
+    "meaning": "Covered by unit tests, not by tests on the target.",
+    "signal": "A unit test in the source folder that calls it."
   },
-  "UNKNOWN": {
-    "title": "Reason unknown",
-    "next": "An engineer looks at it"
+  "TRACE_QUALITY": {
+    "title": "Trace-quality suspect",
+    "next": "Check the trace and record again",
+    "meaning": "Not covered because of a measurement problem.",
+    "signal": "Inlined code, a tiny out-of-line copy, or source that says the line must have run."
+  },
+  "GENUINE_TEST_GAP": {
+    "title": "Genuine test gap",
+    "next": "Write or extend a test",
+    "meaning": "Reachable with normal feature commands, but not covered.",
+    "signal": "All other categories are ruled out, and the call graph reaches it."
+  },
+  "NOT_MEASURED": {
+    "title": "Not measured",
+    "next": "Needs a complete recording, or the overlay test"
   }
 }

@@ -4,11 +4,9 @@ Coverage shows which source lines ran on the target, taken from the trace and ma
 
 ## Add coverage
 
-A run adds its coverage by itself. To add a recording made by hand, import a TRACE32 `COVerage.EXPORT.ListLine` XML file for a core. The project needs the AXF of that core first.
+Coverage comes from test runs. A recording made by hand is added as an [imported test run](runs.md#import-a-test-run). Deleting a run removes its coverage.
 
-Switch on **Full capture with no trace errors or overflow** only when the whole test was recorded without flow errors or FIFO overflows. Otherwise the recording only adds hits and proves no miss.
-
-An export is refused when it was already imported for this core, or when it lists different code than earlier exports of the same AXF. TRACE32 gives no coverage state for a few entries. Entries without code, such as the jump table of a `switch`, are left out. The others stay unknown.
+TRACE32 gives no coverage state for a few entries. Entries without code, such as the jump table of a `switch`, are left out. The others stay unknown.
 
 ## Line states
 
@@ -48,22 +46,22 @@ Each category of the [triage policy](triage.md) has one fixed color, which is th
 | Modules and functions | **Main reason** and the left edge show the category with the most missed lines, and its share of them. **Lines** shows the whole split and the number of lines with code |
 | Source | A missed line has the color and name of its category |
 
-Green is for lines that ran, and pale green for those that ran partly. Gray means **Not explained yet**, and hatched gray means that the agent or a person looked at the lines and the reason is still unknown. Pale gray lines cannot be judged, because there is no complete recording or an overlay is unclear. They become the main reason only when no line is known to be missed. A line gets a category color only when it is a proven miss.
+Green is for lines that ran, and pale green for those that ran partly. Gray means **Not triaged yet**. Pale gray means **Not measured**: there is no complete recording or an overlay is unclear, and the source says which. With 13 categories some colors are close to each other, so read the name next to them. They become the main reason only when no line is known to be missed. A line gets a category color only when it is a proven miss.
 
-Removing a recording recalculates every view. Reports as HTML or Excel hold no source text, so they can be sent to people without access to the code.
+Deleting a run recalculates every view. Reports as HTML or Excel hold no source text, so they can be sent to people without access to the code.
 
 ## Gap review
 
-The queue lists the most useful gaps first: those in functions that ran partly come before functions that never ran. Choose **By function** or **By file**, and then one from the list, which holds only those with gaps. You can also show only the gaps that need review, or those without a reason. The queue stays empty until a complete recording proves a miss.
+The queue starts with answers to review, then follows the importance of their category. Gaps without a reason come in the order of triage: important areas first, then functions that ran partly. Choose **By function** or **By file**, and then one from the list, which holds only those with gaps. You can also show only the gaps that are [worth explaining](triage.md#which-gaps-are-worth-explaining), that need review, or that have no reason. The queue stays empty until a complete recording proves a miss.
 
 | Action | Effect |
 |---|---|
 | Accept | Confirms the answer of the agent |
-| Reject | The answer no longer counts, and the gap is open again |
+| Reject | The answer no longer counts, and the gap is open again. Use **Explain function** to ask once more |
 | Save decision | Sets a category and a note of your own, under **Assign a category** or **Override category** |
-| Remove decision | Takes back a decision of a person |
+| Remove decision | Takes back a decision of a person. An answer of the agent then counts again |
 
-A classification by a person always wins over the agent. A finding belongs to the exact lines of its gap. When a later recording reaches some of them, the rest is a new gap without a reason. When all are reached, the finding is closed.
+A decision of a person always wins over the agent, also over later answers. A finding belongs to the exact lines of its gap. When a later recording reaches some of them, the rest is a new gap without a reason. When all are reached, the finding is closed.
 
 [Triage policy](triage.md) explains the categories and how to start the agent. **Propose a test** at an accepted gap starts the [test writer](test-writer.md).
 

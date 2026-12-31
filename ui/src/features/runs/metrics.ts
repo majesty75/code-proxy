@@ -33,6 +33,7 @@ export function runTokens(rows: Run[]) {
 
 export function outcome(r: Run) {
   if (r.status !== 'done') return STATUS[r.status]
+  if (r.inputs.imported) return 'Imported'
   const test = r.result.test
   if (!test) return 'Finished'
   if (test.failed || test.exit_code) return 'Test failed'

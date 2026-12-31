@@ -26,10 +26,18 @@ def run(n=1, **changes):
         "test": {"ended": "finished", "exit_code": 0, "passed": 4, "failed": 0},
         "board_seconds": 1800,
     } | changes.pop("result", {})
-    return {"id": n, "created": 1000.0, "status": "done", "simulated": False, "result": result} | changes
+    return {
+        "id": n,
+        "created": 1000.0,
+        "finished": 1500.0,
+        "status": "done",
+        "simulated": False,
+        "inputs": {},
+        "result": result,
+    } | changes
 
 
-def decision(n, created, category="DEAD_CODE_CANDIDATE", run_id=1):
+def decision(n, created, category="DEAD_CODE", run_id=1):
     return {"axf": "a", "gap": f"g{n}", "category": category, "created": created, "run_id": run_id}
 
 
@@ -41,14 +49,17 @@ def test_every_figure_leaves_out_what_does_not_belong_to_its_cohort():
         run(3, status="failed", result={"verdict": "quarantine", "board_seconds": 0}),
         run(4, simulated=True),
         run(5, status="running"),
+        run(6, inputs={"imported": True}, result={"test": None, "board_seconds": None}),
+        run(7, finished=1100.0, status="failed", result={"verdict": "quarantine", "board_seconds": 0}),
     ]
     decisions = [decision(1, 1600.0), decision(2, 1300.0), decision(3, 1200.0, run_id=None)]
+    decisions += [decision(4, 9000.0, "GENUINE_TEST_GAP", 7)]  # Asked for long after the run.
     found = operations(runs, decisions, {"confirmed": 2, "reached": 8}, USAGE, RATES, 4)
-    assert found["captures"] == {"clean": 2, "attempts": 3}
-    assert found["closures"] == {"closed": 6, "verified": 3, "critical": 4}
+    assert found["captures"] == {"clean": 2, "attempts": 4}
+    assert found["closures"] == {"closed": 9, "verified": 3, "critical": 6}
     assert found["board"] == {"lines": 12, "hours": 0.5, "runs": 1}
     assert found["repeat"] == {"confirmed": 2, "reached": 8}
-    assert found["exclusions"] == {"contradicted": 2, "decided": 3}
+    assert found["exclusions"] == {"contradicted": 3, "decided": 3}
     assert found["diagnosis"] == {"median_minutes": 5.0, "runs": 1}
     assert found["cost"] == {"currency": "USD", "total": 9.5, "per_gap": 2.375, "partial": False}
 
@@ -104,9 +115,9 @@ def test_a_recording_is_compared_with_the_ones_before_it(recorded):
     c, coverage = recorded, recorded.app.state.services.coverage
     axf = c.get("/api/projects").json()[0]["axfs"]["F"]["sha256"]
     never = with_states("never", "never", "never", "never", "never", "never")
-    first = add(c, export(never), complete=True, name="first").json()["id"]
+    first = add(c, export(never), complete=True, name="first").json()["coverage"]
     before = coverage.gap_list(c.project, "F", axf)
-    second = add(c, export(), complete=True, name="second").json()["id"]
+    second = add(c, export(), complete=True, name="second").json()["coverage"]
     assert before and coverage.change(c.project, "F", axf, first)["new"] == 0
     change = coverage.change(c.project, "F", axf, second)
     assert change["before"] == 0 and change["after"] == change["new"] == change["hits"] > 0

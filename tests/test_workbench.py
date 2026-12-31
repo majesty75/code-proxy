@@ -52,9 +52,9 @@ def test_core_mapping_and_first_hits_are_local_to_the_project(tmp_path):
     [
         {"cores": {"../bad": {}}},
         {"cores": {"A": {}, "B": {}}, "images": {"A": "A", "B": "A"}},
-        {"triage": {"allowed": ["HOST_TEST_GAP"]}},
+        {"triage": {"allowed": ["DEBUG"]}},
         {"triage": {"weights": [50, 20, 20, 20]}},
-        {"triage": {"ratings": {"UNKNOWN": [6, 0, 0, 0]}}},
+        {"triage": {"ratings": {"DEBUG": [6, 0, 0, 0]}}},
         {"baseline": {"manual": -1}},
     ],
 )
@@ -65,15 +65,15 @@ def test_invalid_settings_leave_the_previous_policy_intact(tmp_path, change):
     assert view(c)["settings"] == previous
 
 
-def test_agent_policy_preserves_manual_override_and_orders_priority(c):
+def test_the_policy_limits_the_agent_and_orders_the_queue(c):
     policy = view(c)["settings"]["triage"]
-    policy["ratings"]["HOST_TEST_GAP"] = [5, 3, 4, 2]
-    save_settings(c, triage=policy | {"allowed": ["UNKNOWN"]})
+    policy["ratings"]["DEBUG"] = [5, 3, 4, 2]
+    save_settings(c, triage=policy | {"allowed": ["GENUINE_TEST_GAP"]})
     call = session(c)
-    assert call("get_gap").json()["allowed_categories"] == ["UNKNOWN"]
-    assert not call("record_finding", finding=FINDING).json()["saved"]
+    assert call("get_gap").json()["allowed_categories"] == ["GENUINE_TEST_GAP"]
+    assert not call("record_finding", finding=FINDING | {"category": "DEBUG"}).json()["saved"]
     gap = gaps(c)[-1]
-    assert choose(c, gap["id"], "HOST_TEST_GAP").status_code == 201
+    choose(c, gap["id"], "DEBUG")
     first = get(c, "F/gaps", priority=True, limit=1)["gaps"][0]
     assert (first["id"], first["importance"]) == (gap["id"], 77)
     assert get(c, "F/gaps", priority=True, offset=1)["gaps"][0]["id"] != first["id"]
@@ -119,7 +119,9 @@ def test_automatic_triage_links_usage_and_review_to_the_recording(c, agent):
     inputs = {"core": "F", "hashes": {"axf": axf}}
     run = Run(store.create_run(pid, inputs, False), inputs, settings, lambda *args: None, project_id=pid)
     run.report(verdict="accept", coverage={"id": c.first, "hits": 5, "new": 5})
-    analyze(run, store, c.app.state.services.coverage, c.app.state.services.explainer)
+    store._write("UPDATE coverage_runs SET run_id=? WHERE id=?", (run.id, c.first))
+    services = c.app.state.services
+    analyze(run, store, services.coverage, services.explainer, services.scope)
     assert run.result["triage"]["done"] == 1
     assert run.result["usage"]["input"] == 20
     finding = gaps(c)[0]["finding"]

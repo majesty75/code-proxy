@@ -4,16 +4,32 @@ from typing import Annotated, Literal, Self, get_args
 
 from pydantic import BaseModel, Field, model_validator
 
-from .gaps import CHOSEN
+from .gaps import CATEGORIES, FALLBACK
 
 Identifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$")]
-Category = Literal[*CHOSEN]
+Category = Literal[*CATEGORIES]
 Rating = Annotated[int, Field(ge=0, le=5)]
 Weight = Annotated[int, Field(ge=0, le=100)]
 Minutes = Annotated[float, Field(ge=0, le=14400, allow_inf_nan=False)]
 Price = Annotated[float, Field(ge=0, le=100_000, allow_inf_nan=False)]
 Stage = Literal["prepare", "investigate", "review", "retry"]
 STAGES: tuple[Stage, ...] = get_args(Stage)
+# Failure impact, field exposure, release relevance and defect history. A starting point to correct per project.
+RATINGS: dict[str, tuple[int, int, int, int]] = {
+    "BACKGROUND_IDLE": (3, 4, 3, 2),
+    "INIT_BOOT": (4, 4, 3, 2),
+    "CONFIG_DISABLED": (1, 1, 1, 1),
+    "EMULATOR_ONLY": (1, 0, 1, 0),
+    "DEAD_CODE": (1, 0, 1, 1),
+    "FAULT_INJECTION": (5, 3, 4, 4),
+    "LOAD_PERFORMANCE": (4, 4, 4, 3),
+    "TEST_HARNESS_ONLY": (1, 0, 1, 0),
+    "DEBUG": (1, 1, 1, 0),
+    "UNATTRIBUTABLE": (2, 2, 2, 1),
+    "UNIT_TEST_COVERED": (1, 2, 2, 1),
+    "TRACE_QUALITY": (3, 3, 3, 1),
+    "GENUINE_TEST_GAP": (4, 5, 5, 3),
+}
 LEGACY_IMAGES = {"H0": "H", "H1": "H", "F": "F", "M": "M"}
 
 
@@ -23,25 +39,37 @@ class CoreSettings(BaseModel):
     port: int = Field(20000, ge=1, le=65535)
 
 
+class Area(BaseModel):
+    """How much a file or folder matters. Before triage, nothing else is known about a gap."""
+
+    place: str = Field(min_length=1, max_length=200)
+    level: Literal["high", "low"]
+
+
 class TriageSettings(BaseModel):
     model: str = ""
     minutes: int = Field(10, ge=1, le=240)
     automatic: bool = False
     limit: int = Field(10, ge=1, le=200)
-    allowed: list[Category] = Field(default_factory=lambda: list(CHOSEN))
+    parallel: int = Field(3, ge=1, le=8)  # Sessions at the same time, one gap each.
+    areas: list[Area] = Field(default_factory=list, max_length=100)  # The first one that fits counts.
+    # What is not worth explaining. A person can still choose it.
+    skip: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=100)
+    smallest: int = Field(1, ge=1, le=100)
+    allowed: list[Category] = Field(default_factory=lambda: list(CATEGORIES))
     weights: tuple[Weight, Weight, Weight, Weight] = (40, 25, 20, 15)
     ratings: dict[Category, tuple[Rating, Rating, Rating, Rating]] = Field(
-        default_factory=lambda: {key: (0, 0, 0, 0) for key in CHOSEN}
+        default_factory=lambda: dict(RATINGS)
     )
 
     @model_validator(mode="after")
     def validate_policy(self) -> Self:
         if sum(self.weights) != 100:
             raise ValueError("Weights must total 100")
-        if set(self.ratings) != set(CHOSEN):
+        if set(self.ratings) != set(CATEGORIES):
             raise ValueError("Rate every category")
-        if "UNKNOWN" not in self.allowed or len(set(self.allowed)) != len(self.allowed):
-            raise ValueError("Include Unknown and select each category once")
+        if FALLBACK not in self.allowed or len(set(self.allowed)) != len(self.allowed):
+            raise ValueError("Include Genuine test gap and select each category once")
         return self
 
     def importance(self, category: str) -> int:
@@ -56,12 +84,14 @@ class SummarySettings(BaseModel):
 
 
 class TestSettings(BaseModel):
-    """macro: what registers a test in the tester source. minutes: for one proposal."""
+    """macro: what registers a test in the tester source. minutes: for one proposal.
+    tries: proposals for the same lines, by the loop and by a person together."""
 
     __test__ = False  # Not a class of tests, whatever pytest thinks.
 
     macro: str = Field("", pattern=r"^([A-Za-z_]\w*)?$")
     minutes: int = Field(20, ge=1, le=240)
+    tries: int = Field(3, ge=1, le=10)
 
 
 class StageMinutes(BaseModel):

@@ -6,8 +6,10 @@ from fastapi import HTTPException
 
 from ..board import runs
 from ..configuration import Settings
+from ..runner import Busy
 from ..store import Store
 from .contracts import Inputs
+from .services import Services
 
 
 def require_core(settings: Settings, core: str) -> str:
@@ -17,7 +19,7 @@ def require_core(settings: Settings, core: str) -> str:
 
 
 def require_approved(proposal: dict | None, inputs: Inputs, settings: Settings) -> None:
-    """A run only counts for a proposal when it is what a person approved."""
+    """A run only counts for a proposal when it is what a person, or the loop that a person started, approved."""
     if not proposal or proposal["state"] != "approved":
         raise HTTPException(422, "This test proposal is not approved")
     if inputs.command.strip() != proposal["command"]:
@@ -103,3 +105,36 @@ def snapshot(project: dict, inputs: Inputs, settings: Settings, store: Store) ->
         "export_format": settings.export_format,
         "timeout_minutes": settings.timeout_minutes,
     } | ({"proposal": inputs.proposal} if inputs.proposal else {})
+
+
+def start_run(services: Services, project_id: int, new: Inputs, callback_url: str, loop: bool = False) -> int:
+    """loop: the loop of the test writer starts it. Then it stays out of what the page fills in next, and
+    no triage follows, because the loop goes on with the gap that it works on."""
+    project, settings, store = services.project(project_id), services.settings(project_id), services.store
+    image = require_core(settings, new.core)
+    if new.proposal is not None:
+        proposal = store.proposal(project_id, new.proposal)
+        require_approved(proposal, new, settings)
+        axf = store.file(project["axfs"].get(image))
+        if not axf or axf["sha256"] != proposal["axf"]:
+            raise HTTPException(422, f"The {image} AXF file is not the one of this proposal")
+    if not loop:
+        store.change_project(project_id, inputs=new.model_dump(exclude={"proposal"}))
+    if not new.command.strip():
+        raise HTTPException(422, "Enter a test command")
+    require_ready(services, project, new, settings)
+    config = settings.model_dump() | {"callback_url": callback_url}
+    if loop:
+        config["triage"]["automatic"] = False
+    try:
+        return services.runner.start(project_id, snapshot(project, new, settings, store), config)
+    except Busy:
+        raise HTTPException(409, "Another run is still active") from None
+
+
+def require_ready(services: Services, project: dict, inputs: Inputs, settings: Settings) -> None:
+    """A simulated run opens no files, so it only needs a command."""
+    if services.demo:
+        return
+    if missing := problems(project, inputs, settings, services.store, services.list_devices()):
+        raise HTTPException(422, missing[0]["text"])

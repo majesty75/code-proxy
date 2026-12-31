@@ -1,34 +1,15 @@
 import { useState } from 'react'
-import { Upload } from 'lucide-react'
-import {
-  Badge,
-  Button,
-  Dialog,
-  Empty,
-  Heading,
-  Input,
-  Metric,
-  Notice,
-  Panel,
-  Select,
-  SortTable,
-  Tabs,
-  Toggle,
-} from '../../components/ui'
-import {
-  api,
-  importCoverage,
-  type Job,
-  type Project,
-  type CoverageSummary,
-  type TestProposal,
-} from '../../lib/api'
+import { Button, Empty, Heading, Metric, Notice, Panel, SortTable, Tabs } from '../../components/ui'
+import { api, type Job, type Project, type CoverageSummary, type TestProposal } from '../../lib/api'
 import { useRead, useAction } from '../../lib/async'
 import { share } from '../../lib/run'
 import { readViewFilter, type Navigate } from '../../app/navigation'
 import { CategoryBar, CategoryLegend, Swatch } from './Categories'
 import { Explorer, Queue } from './Explorer'
-import { tokens, noun } from '../runs/metrics'
+import { TriageJob } from './TriageJob'
+import { TriageScope } from './TriageScope'
+import { noun } from '../runs/metrics'
+import { LoopDialog, type LoopTarget } from '../tests/LoopDialog'
 import { CAUSES, ALL } from '../../lib/causes'
 
 type Props = {
@@ -49,7 +30,8 @@ export function Coverage({ project: p, review, job, version, go, initial }: Prop
   const [pick, select] = useState(link.view)
   const [tab, change] = useState<(typeof tabs)[number]>('Source')
   const [cause, filter] = useState('')
-  const [adding, add] = useState(false)
+  const [wanted, scopeTo] = useState<number>()
+  const [loop, start] = useState<LoopTarget>()
   const { pending, error: problem, execute } = useAction()
   const available = Object.keys(p.settings.cores).filter((c) => p.axfs[p.settings.images[c]])
   const views = Object.keys(data ?? {})
@@ -60,6 +42,9 @@ export function Coverage({ project: p, review, job, version, go, initial }: Prop
   const s = data?.[view],
     base = path + '/' + view
   const busy = job?.state === 'running'
+  const recorded = s?.runs.filter((r) => r.run_id) ?? []
+  // A run of another view, or one that is gone, does not limit this one.
+  const run = recorded.some((r) => r.run_id === wanted) ? wanted : undefined
   const proposals = useRead<TestProposal[]>('projects/' + p.id + '/tests', version)
   const tests = {
     proposals: proposals.data?.filter((t) => t.view === view) ?? [],
@@ -68,6 +53,7 @@ export function Coverage({ project: p, review, job, version, go, initial }: Prop
       await api('POST', 'projects/' + p.id + '/tests', { view, gap })
       go('tests')
     },
+    loop: start,
   }
   const scope = { base, version, busy, tests }
   // What a link points to belongs to the view of the link.
@@ -87,12 +73,6 @@ export function Coverage({ project: p, review, job, version, go, initial }: Prop
                 </a>
               </>
             )}
-            {!!available.length && (
-              <Button onClick={() => add(true)}>
-                <Upload />
-                Import XML
-              </Button>
-            )}
           </>
         }
       >
@@ -100,6 +80,14 @@ export function Coverage({ project: p, review, job, version, go, initial }: Prop
       </Heading>
       <div className="stack">
         <Notice>{error || problem}</Notice>
+        {loop && (
+          <LoopDialog
+            project={p}
+            gap={{ ...loop, view }}
+            close={() => start(undefined)}
+            started={() => go('tests')}
+          />
+        )}
         {data && !!available.length && (
           <div className="between">
             <select
@@ -120,56 +108,48 @@ export function Coverage({ project: p, review, job, version, go, initial }: Prop
               <Button onClick={() => go(review ? 'coverage' : 'review', view)}>
                 {review ? 'View coverage' : 'Gap review'}
               </Button>
-              <Button
-                variant="primary"
-                disabled={pending || busy || !s?.open_gaps}
-                onClick={() =>
-                  execute(() => api('POST', base + '/explain', { limit: p.settings.triage.limit }))
-                }
-              >
-                Explain gaps
-              </Button>
             </div>
           </div>
         )}
-        {job && (
-          <Panel
-            title={'Triage · ' + job.view}
-            action={
-              busy ? (
-                <Button
-                  disabled={pending}
-                  variant="danger"
-                  onClick={() => execute(() => api('POST', 'explain/stop'))}
-                >
-                  Stop triage
-                </Button>
-              ) : (
-                <Badge>{job.state}</Badge>
-              )
-            }
+        {s && (
+          <TriageScope
+            key={base}
+            base={base}
+            run={run}
+            limit={p.settings.triage.limit}
+            busy={busy}
+            version={version}
           >
-            <div className="pad stack">
-              <p>
-                {job.gaps.filter((g) => g.state === 'done').length} / {job.gaps.length} explained ·{' '}
-                {tokens(job.usage)} tokens　{job.doing || job.message}
-              </p>
-              <details>
-                <summary>Session details</summary>
-                {job.gaps.map((g) => (
-                  <p key={g.id}>
-                    {g.function} · {g.state}　{g.text}
-                  </p>
+            <div className="row">
+              {' '}
+              <select
+                className="compact"
+                aria-label="Triage scope"
+                value={run ?? ''}
+                onChange={(e) => scopeTo(Number(e.target.value) || undefined)}
+              >
+                <option value="">All {noun(s.runs.length, 'recording')} combined</option>
+                {recorded.map((r) => (
+                  <option key={r.id} value={r.run_id!}>
+                    Run #{r.run_id} · {r.name}
+                  </option>
                 ))}
-              </details>
+              </select>
             </div>
-          </Panel>
+          </TriageScope>
         )}
+        {job && <TriageJob key={job.id} job={job} />}
         {!data && !error && <Empty>Loading coverage…</Empty>}
         {data && !s && (
           <Empty>
-            {available.length ? 'No recordings in this view.' : 'Add project cores and AXF files first.'}
-            <Button onClick={() => go('setup', available.length ? undefined : '1')}>Project setup</Button>
+            {available.length
+              ? 'No recordings in this view. Record or import a test run.'
+              : 'Add project cores and AXF files first.'}
+            {available.length ? (
+              <Button onClick={() => go('history')}>Test runs</Button>
+            ) : (
+              <Button onClick={() => go('setup', '1')}>Project setup</Button>
+            )}
           </Empty>
         )}
         {s && (
@@ -203,7 +183,7 @@ export function Coverage({ project: p, review, job, version, go, initial }: Prop
               />
             </div>
             {review ? (
-              <Queue {...scope} key={base} target={target} summary={s} />
+              <Queue {...scope} key={base + run} run={run} target={target} summary={s} />
             ) : (
               <>
                 <Panel
@@ -298,7 +278,11 @@ export function Coverage({ project: p, review, job, version, go, initial }: Prop
                                 disabled={pending}
                                 variant="danger"
                                 onClick={() => {
-                                  if (confirm('Remove this recording and recompute coverage?'))
+                                  if (
+                                    confirm(
+                                      'Remove this recording and recompute coverage? An imported test run is deleted.',
+                                    )
+                                  )
                                     execute(() => api('DELETE', 'coverage/' + r.id))
                                 }}
                               >
@@ -316,74 +300,6 @@ export function Coverage({ project: p, review, job, version, go, initial }: Prop
           </>
         )}
       </div>
-      {adding && (
-        <Import
-          project={p}
-          cores={available}
-          initial={view}
-          close={() => add(false)}
-          done={(core) => {
-            select(core)
-            add(false)
-          }}
-        />
-      )}
     </>
-  )
-}
-
-function Import({
-  project,
-  cores,
-  initial,
-  close,
-  done,
-}: {
-  project: Project
-  cores: string[]
-  initial: string
-  close: () => void
-  done: (core: string) => void
-}) {
-  const [name, set] = useState('')
-  const [core, pick] = useState(cores.includes(initial) ? initial : cores[0])
-  const [file, choose] = useState<File>()
-  const [complete, check] = useState(false)
-  const { execute, pending, error } = useAction()
-  return (
-    <Dialog title="Import coverage" close={close}>
-      <form
-        className="stack"
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (file)
-            execute(async () => {
-              await importCoverage(project.id, { core, name: name || file.name, complete }, file)
-              done(core)
-            })
-        }}
-      >
-        <Select label="Core" value={core} onChange={(e) => pick(e.target.value)}>
-          {cores.map((c) => (
-            <option key={c}>{c}</option>
-          ))}
-        </Select>
-        <Input
-          label="ListLine XML"
-          type="file"
-          accept=".xml"
-          required
-          onChange={(e) => choose(e.target.files?.[0])}
-        />
-        <Input label="Recording name" value={name} onChange={(e) => set(e.target.value)} />
-        <Toggle checked={complete} onChange={check}>
-          Full capture with no trace errors or overflow
-        </Toggle>
-        <Notice>{error}</Notice>
-        <Button type="submit" disabled={pending || !file} variant="primary">
-          Import
-        </Button>
-      </form>
-    </Dialog>
   )
 }

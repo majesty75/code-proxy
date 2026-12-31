@@ -4,8 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from ..configuration import Identifier
-from ..gaps import CHOSEN
+from ..configuration import Category, Identifier
 
 
 class Inputs(BaseModel):
@@ -33,17 +32,25 @@ class Project(BaseModel):
 class Chosen(BaseModel):
     """What a person says about a gap."""
 
-    category: Literal[*CHOSEN]
+    category: Category
     note: str = ""
 
 
 class Explain(BaseModel):
-    """Which gaps the triage agent explains: the first ones, or those of one function."""
+    """Which gaps the triage agent explains. With a file, module or function a person chose the place.
+    Otherwise the harness takes the first viable ones, of all recordings or next to one run."""
 
     limit: int = Field(20, ge=1, le=200)
-    module: str = ""
-    function: str = ""
+    run: int | None = None
+    file: str | None = None
+    module: str | None = None
+    function: str | None = None
     entry: int | None = None
+
+    @property
+    def place(self) -> dict:
+        found = {key: getattr(self, key) for key in ("file", "module", "function", "entry")}
+        return {key: value for key, value in found.items() if value is not None}
 
 
 class Review(BaseModel):
@@ -55,6 +62,12 @@ class Propose(BaseModel):
 
     view: Identifier
     gap: str
+
+
+class Loop(Propose):
+    """core: which one the loop records. The rest is what the project used last."""
+
+    core: Identifier
 
 
 class Decide(BaseModel):

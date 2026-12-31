@@ -129,6 +129,14 @@ class Runner:
         active.stop.set()
         return True
 
+    def follow(self, run_id: int, stop: threading.Event) -> None:
+        """Waits until a run has ended. stop: ends it as its Stop button does, so what was recorded is kept."""
+        asked = False
+        while self.active_id == run_id:
+            if stop.is_set() and not asked:
+                asked = self.stop(run_id)
+            time.sleep(0.1)
+
     def close(self, seconds: float = 60) -> None:
         """Stops the active run and waits until it has let go of the board and TRACE32."""
         end = time.monotonic() + seconds

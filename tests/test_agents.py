@@ -87,7 +87,7 @@ def test_another_backend_explains_gaps(c, use):
     }
     detail = gaps(c)[0]["finding"]["detail"]
     assert (detail["backend"], detail["model"]) == ("Direct", "m")
-    assert summary(c)["causes"] == {"HOST_TEST_GAP": 3, "OPEN": 2}
+    assert summary(c)["causes"] == {"GENUINE_TEST_GAP": 3, "OPEN": 2}
     assert not c.app.state.services.agents._open  # No token outlives its session.
     assert backend.seen[0].folder.is_dir()
     assert c.delete(f"/api/projects/{c.project}").status_code == 200
@@ -152,7 +152,15 @@ def test_opencode_gets_only_what_it_accepts(c, monkeypatch):
     with pytest.raises(AgentFailed, match="stopped here"):
         session.run(Toolbox(TRIAGE, type("Nobody", (), {"saved": None})()), 1, threading.Event(), "http://x")
     options = {a for a in seen["arguments"] if a.startswith("--")}
-    assert options == {"--agent", "--format", "--archived", "--standalone", "--title", "--model"}
+    assert options == {
+        "--agent",
+        "--format",
+        "--thinking",
+        "--archived",
+        "--standalone",
+        "--title",
+        "--model",
+    }
     assert "provider/model" in seen["arguments"]  # And no --session or --auto.
     deny = {"action": "*", "resource": "*", "effect": "deny"}
     allow = {"action": "harness_*", "resource": "*", "effect": "allow"}

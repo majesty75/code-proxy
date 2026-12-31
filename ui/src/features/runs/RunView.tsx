@@ -11,7 +11,7 @@ import {
   type Sample,
   type Step,
 } from '../../lib/api'
-import { duration, phases, type Phase } from '../../lib/run'
+import { duration, phases, started, type Phase } from '../../lib/run'
 import { useAction } from '../../lib/async'
 import type { Navigate } from '../../app/navigation'
 import { Artifacts } from './Artifacts'
@@ -23,8 +23,10 @@ import { failed, outcome } from './metrics'
 import { PowerViewState } from './PowerViewState'
 import { Summary } from './Summary'
 import { Trace } from './Trace'
+import { TriageJob } from '../coverage/TriageJob'
+import { TriageScope } from '../coverage/TriageScope'
 
-const tabs = ['Agent graph', 'Trace monitor', 'Console', 'Artifacts', 'Summary', 'Usage & effort'] as const
+const all = ['Agent graph', 'Trace monitor', 'Console', 'Artifacts', 'Summary', 'Usage & effort'] as const
 type Props = {
   baseline: Baseline
   rates: Rates
@@ -35,21 +37,46 @@ type Props = {
   samples: Sample[]
   steps: Step[]
   go: Navigate
+  /** The triage of this run, also one that somebody started after its end. */
   job: Job | null
+  /** Path of the coverage of its core. */
+  coverage: string
+  /** Gaps that one triage explains. */
+  limit: number
+  version: number
+  /** The triage agent works, for this run or for others. */
+  busy: boolean
 }
 
-export function RunView({ run: r, steps, events, samples, go, job, baseline, rates, reviewed }: Props) {
-  const [tab, select] = useState<(typeof tabs)[number]>('Agent graph')
+export function RunView({
+  run: r,
+  steps,
+  events,
+  samples,
+  go,
+  job,
+  baseline,
+  rates,
+  reviewed,
+  coverage,
+  limit,
+  version,
+  busy,
+}: Props) {
+  const [tab, select] = useState<(typeof all)[number]>('Agent graph')
   const { pending, execute, error } = useAction()
   const [now, tick] = useState(() => Date.now() / 1000)
   const [deleting, ask] = useState(false)
   const running = r.status === 'running'
+  const { imported } = r.inputs
+  // The harness did not see how an imported run was recorded.
+  const tabs = imported ? all.filter((t) => t !== 'Trace monitor') : all
   useEffect(() => {
     if (!running) return
     const t = setInterval(() => tick(Date.now() / 1000), 1000)
     return () => clearInterval(t)
   }, [running])
-  const progress = phases(steps, r, events)
+  const progress = phases(steps, r, events, job?.state === 'running')
   const step = events.findLast((e) => e.kind === 'start')?.step
   const { deadline, test } = r.result
   // The recording goes on after the test, until TRACE32 has received all of it.
@@ -78,7 +105,12 @@ export function RunView({ run: r, steps, events, samples, go, job, baseline, rat
         actions={
           <>
             <span className="sub">
-              <Cpu /> {r.inputs.core}　{duration((r.finished ?? now) - r.created)}{' '}
+              <Cpu />{' '}
+              {r.inputs.core +
+                '　' +
+                (imported
+                  ? 'Imported ' + started(r.created)
+                  : duration((r.finished ?? now) - r.created))}{' '}
               {deadline && running ? ' · ' + duration(deadline - now) + ' left' : ''}
               {running && stopped === phase ? ' · Stopping…' : ''}
             </span>
@@ -98,10 +130,12 @@ export function RunView({ run: r, steps, events, samples, go, job, baseline, rat
                     Test proposal #{r.inputs.proposal}
                   </Button>
                 )}
-                <Button onClick={() => go('new', String(r.id))}>
-                  <Plus />
-                  Use again
-                </Button>
+                {!imported && (
+                  <Button onClick={() => go('new', String(r.id))}>
+                    <Plus />
+                    Use again
+                  </Button>
+                )}
               </>
             )}
           </>
@@ -114,6 +148,12 @@ export function RunView({ run: r, steps, events, samples, go, job, baseline, rat
       {r.status !== 'done' && !running && <Notice>{r.message}</Notice>}
       <Pipeline phases={progress} running={running} summarized={!!r.result.summary} />
       {running && <PowerViewState view={r.result.powerview} now={now} />}
+      {!running && !r.simulated && r.result.coverage?.id && (
+        <div className="stack">
+          <TriageScope base={coverage} run={r.id} limit={limit} busy={busy} version={version} />
+        </div>
+      )}
+      {job && <TriageJob key={job.id} job={job} />}
       <Tabs items={tabs} label="Run details" value={tab} onChange={select} />
       {tab === 'Agent graph' && (
         <Graph

@@ -43,12 +43,12 @@ Everything is under [src/harness](../src/harness).
 | HTTP | `api/` | One module per area. Each has `routes(services)`, which returns a router. `services.py` holds what the routes share, `contracts.py` the request bodies, `preflight.py` the checks before a run |
 | Runs | `runner.py`, `steps.py`, `demo.py` | One run at a time in a worker thread, the 14 steps, and the simulated run |
 | Hardware | `recorder.py`, `artifacts.py`, `board.py`, `adb.py`, `trace32.py`, `powerview.py`, `telemetry.py` | The recording procedure, deleting the files of a run, ADB, the TRACE32 Remote API, what Windows knows about a TRACE32 that does not answer, and the samples for the trace monitor |
-| Coverage | `coverage/`, `gaps.py`, `axf.py` | Reads exports, merges recordings, groups missed lines into gaps, reads AXF files |
+| Coverage | `coverage/`, `imports.py`, `gaps.py`, `scope.py`, `axf.py` | Reads exports, adds an imported export as a run, merges recordings, groups missed lines into gaps, decides which gaps are worth explaining, reads AXF files |
 | Source | `projects.py`, `syntax.py`, `sources.py`, `codemap.py`, `relations.py`, `codebase.py` | Uploads, background preparation, the search index, the calls in an AXF, calls through pointers and rules, and the answers that join all of it with coverage |
 | Agent layer | `agents/` | Runs any agent on any backend. The only code that knows OpenCode. See [Agents](#agents) |
 | Agents | `triage.py`, `explain.py`, `narrator.py`, `analysis.py`, `linker.py`, `testwriter.py`, `testlist.py`, `jobs.py`, `codetools.py` | What the four agents are, their tools, and the checks of their answers. `testlist.py` reads the tests of the tester, and `jobs.py` runs an agent outside of a run |
 | Figures | `insights/`, `report.py` | Calculated summaries, evidence, usage, project figures, and the HTML and Excel reports |
-| Storage | `store.py`, `schema.py`, `configuration.py` | SQLite, migrations, and the validated project settings |
+| Storage | `store.py`, `schema.py`, `configuration.py` | SQLite and the validated project settings |
 | Live updates | `hub.py` | Sends messages from worker threads to every open page |
 
 `insights/` only calculates. It starts no process and knows nothing about HTTP, so its functions are tested with plain dictionaries.
@@ -88,7 +88,7 @@ sequenceDiagram
   R->>R: board, trace check, recording, export
   R->>R: check errors, merge coverage
   opt automatic triage and a complete capture
-    R->>T: start with the first gaps
+    R->>T: start with the gaps next to this run
     T-->>R: progress and usage
   end
   R->>R: list the gaps that are left
@@ -107,8 +107,8 @@ sequenceDiagram
 |---|---|---|
 | Server | Requests and the event stream | Blocking work goes to a thread pool |
 | `run-<id>` | One run, including its summary | One at a time, because there is one board |
-| `explain` | One triage job, gap after gap | One at a time. It can run during a recording |
-| `links`, `tests` | The link agent, and the test writer for one gap | One of each at a time |
+| `explain` | One triage job. It starts a thread `explain-<n>` per gap at work | One job at a time, with up to 8 gaps at once. It can run during a recording |
+| `links`, `tests` | The link agent, and the test writer for one gap. A loop of the test writer starts runs and waits for them | One of each at a time |
 | Preparation | AXF files and the source index | A queue |
 
 Threads talk to the page through `Hub.send` only. A second run or triage job is refused with status 409.
@@ -135,12 +135,12 @@ The data folder can hold firmware source in agent sessions, so treat it as confi
 | `files`, `axf` | Stored files, and the statistics of each AXF |
 | `coverage_blocks` | The code of an AXF, once per AXF |
 | `coverage_runs` | The result of each recording for those blocks |
-| `findings` | Every classification of a gap, by a person or the agent |
+| `findings` | Every answer of the triage agent with its review, and every decision of a person |
 | `link_rules` | Rules for indirect calls: proposed, confirmed or rejected |
 | `test_proposals` | Proposals of the test writer with the lines they should reach. A run names its proposal in its inputs |
 | `usage_attempts` | One token receipt per agent session, with the agent and run |
 
-`schema.py` creates what is missing at every start and adds new columns with a default. A change that moves data copies the database first. Settings are stored as JSON and validated by `configuration.py`, so a new setting needs a default there and no migration.
+`schema.py` creates the tables of a new database. There are no upgrades: `VERSION` is stored in the database, and the harness does not start with data of another version. Raise it when a table, a category or a required setting changes. Settings are stored as JSON and validated by `configuration.py`, so a new setting with a default needs no new version.
 
 An AXF never changes. Coverage and findings belong to its hash, and a different AXF starts at zero.
 
@@ -215,11 +215,13 @@ All paths start with `/api`. Request bodies are JSON unless noted. Errors are `{
 | `projects/{id}/code/links`, `links/stop`, `rules/{rule}` | Rules for indirect calls, starting and stopping the link agent, confirming or rejecting a rule |
 | `projects/{id}/check`, `/runs` | Checks before a run, and starting it |
 | `runs/{id}`, `/stop`, `/open` | One run with its events, deleting it (`?files=true` for its files too), stop, open its folder |
-| `projects/{id}/coverage` | Views, and importing an export (raw body) |
-| `projects/{id}/coverage/{view}` | Summary, with `/functions`, `/lines`, `/gaps`, `/recordings` and `/report` |
-| `projects/{id}/coverage/{view}/explain`, `explain/stop` | Start and stop triage |
+| `projects/{id}/runs/import` | Add an export (raw body) as a test run |
+| `projects/{id}/coverage` | Views |
+| `projects/{id}/coverage/{view}` | Summary, with `/functions`, `/lines`, `/gaps`, `/scope`, `/recordings` and `/report`. `/scope?run=` counts the gaps that triage takes, for one run or all |
+| `projects/{id}/coverage/{view}/explain`, `explain/stop` | Start and stop triage, for all runs, one run, or a module, file or function |
+| `explain/gaps/{gap}` | What the agent thought, wrote and called for a gap of the last triage |
 | `projects/{id}/coverage/{view}/gaps/{gap}`, `findings/{id}/review` | Classify a gap, accept or reject a finding |
-| `projects/{id}/tests`, `tests/list`, `tests/stop`, `tests/{proposal}` | Proposals of the test writer, asking for one, the tests that exist, stopping the agent, approving or rejecting a proposal |
+| `projects/{id}/tests`, `tests/loop`, `tests/targets`, `tests/list`, `tests/stop`, `tests/{proposal}` | Proposals of the test writer, asking for one, starting a loop, the next targets, the tests that exist, stopping the agent, approving or rejecting a proposal |
 | `projects/{id}/insights` | Figures of the project |
 | `agents/{token}`, `agents/{token}/{tool}` | The tools of one agent session, and calling one |
 
@@ -233,7 +235,7 @@ The server listens on 127.0.0.1. `security.py` also refuses requests with anothe
 | A figure | A function in `insights/` with its counts, its type in `lib/api.ts`, a tile, and its definition in the feature document |
 | A route | The module in `api/` for its area. Put calculations elsewhere |
 | A step of a run | `steps.py`, the code that starts it, the simulated run, and the parts in `ui/src/lib/harness.ts` |
-| A gap category | `CHOSEN` and `TITLES` in `gaps.py`, `ui/src/lib/categories.json`, `TESTABLE` in `testwriter.py` and `causes.ts`, and the triage skill |
+| A gap category | `CATEGORIES` in `gaps.py`, `RATINGS` in `configuration.py`, `ui/src/lib/categories.json` and `api.ts`, a color in `theme.css` and `charts.css`, `EXCLUSIONS` in `insights/evidence.py` or `TESTABLE` in `testwriter.py` with their copies in `causes.ts`, the triage skill, and `VERSION` in `schema.py` |
 | An agent | An `Agent` with its tools, a skill, and a class with a method per tool that checks the answer. Run it with `Agents.session()` |
 | Another model API | A backend, see [the agent layer](#the-agent-layer) |
 | A page | `app/navigation.ts`, a feature folder, and the switch in `App.tsx` |

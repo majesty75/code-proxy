@@ -1,18 +1,30 @@
 import { useState } from 'react'
-import { Download, Plus, Trash2 } from 'lucide-react'
+import { Download, Plus, Trash2, Upload } from 'lucide-react'
 import { Badge, Button, Empty, Heading, Panel, Table, Toggle } from '../../components/ui'
-import type { Run } from '../../lib/api'
+import type { Project, Run } from '../../lib/api'
 import type { Navigate } from '../../app/navigation'
 import { duration, started } from '../../lib/run'
 import { DeleteRuns } from './DeleteRuns'
+import { importable, ImportRun } from './ImportRun'
 import { download, failed, outcome, tokens } from './metrics'
 
-export function RunActions({ runs, go }: { runs: Run[]; go: Navigate }) {
+export function RunActions({ project, runs, go }: { project: Project; runs: Run[]; go: Navigate }) {
+  const [importing, open] = useState(false)
+  const possible = importable(project).length > 0
   return (
     <>
+      {importing && <ImportRun project={project} close={() => open(false)} done={go} />}
       <Button disabled={!runs.length} onClick={() => download(runs)}>
         <Download />
         Export runs
+      </Button>
+      <Button
+        disabled={!possible}
+        title={possible ? undefined : 'Add an AXF file for a core first'}
+        onClick={() => open(true)}
+      >
+        <Upload />
+        Import test run
       </Button>
       <Button variant="primary" onClick={() => go('new')}>
         <Plus />
@@ -21,7 +33,17 @@ export function RunActions({ runs, go }: { runs: Run[]; go: Navigate }) {
     </>
   )
 }
-export function History({ runs, go, filter = '' }: { runs: Run[]; go: Navigate; filter?: string }) {
+export function History({
+  project,
+  runs,
+  go,
+  filter = '',
+}: {
+  project: Project
+  runs: Run[]
+  go: Navigate
+  filter?: string
+}) {
   const [core, pick] = useState(filter.startsWith('core-') ? filter.slice(5) : '')
   const [status, select] = useState(filter === 'failed' ? 'Failures' : '')
   const [query, search] = useState('')
@@ -34,19 +56,25 @@ export function History({ runs, go, filter = '' }: { runs: Run[]; go: Navigate; 
       ('#' + r.id + ' ' + r.inputs.command).toLowerCase().includes(query.toLowerCase()),
   )
   const ended = filtered.filter((r) => r.status !== 'running')
+  const imported = filtered.filter((r) => r.inputs.imported).length
   // Only what the page shows. A filter must not hide what will be deleted.
   const chosen = ended.filter((r) => marked.includes(r.id))
   return (
     <>
       <Heading
-        tag={<Badge>{filtered.length}</Badge>}
+        tag={
+          <>
+            <Badge>{filtered.length}</Badge>
+            {imported > 0 && <small>{imported} imported</small>}
+          </>
+        }
         actions={
           <>
             <Button variant="danger" disabled={!chosen.length} onClick={() => ask(chosen)}>
               <Trash2 />
               Delete selected{chosen.length > 0 && ` (${chosen.length})`}
             </Button>
-            <RunActions runs={filtered} go={go} />
+            <RunActions project={project} runs={filtered} go={go} />
           </>
         }
       >
@@ -139,7 +167,7 @@ export function History({ runs, go, filter = '' }: { runs: Run[]; go: Navigate; 
                     <Badge tone={failed(r) ? 'bad' : r.status}>{outcome(r)}</Badge>
                   </td>
                   <td>{started(r.created)}</td>
-                  <td>{r.finished ? duration(r.finished - r.created) : '—'}</td>
+                  <td>{r.finished && !r.inputs.imported ? duration(r.finished - r.created) : '—'}</td>
                   <td>{r.result.coverage?.new ?? '—'}</td>
                   <td>{tokens(r.result.usage)}</td>
                 </tr>

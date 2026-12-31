@@ -58,7 +58,7 @@ It starts two harnesses with temporary data folders. In the simulated one it goe
 
 | Tests | Cover | Stand-ins |
 |---|---|---|
-| `tests/` | Recording, coverage, agents, figures, API, migrations | `fake_adb.py`, `fake_trace32.py`, `fake_opencode.py` |
+| `tests/` | Recording, coverage, agents, figures, API, storage | `fake_adb.py`, `fake_trace32.py`, `fake_opencode.py` |
 | `ui/src/**/*.test.*` | Screens, live updates, calculations | `ui/src/test`: sample data and an API that answers from a table |
 | `ui/e2e` | The whole app in a browser | The simulated run, and the recorder with `fake_adb.py` and `fake_trace32.py` |
 

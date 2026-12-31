@@ -8,7 +8,18 @@ from ..configuration import TriageSettings
 from ..gaps import OPEN, TITLES
 
 # Categories that say a normal test cannot or need not reach the code.
-EXCLUSIONS = frozenset({"DEAD_CODE_CANDIDATE", "DEVICE_VARIANT", "POWER_OR_BOOT"})
+EXCLUSIONS = frozenset(
+    {
+        "INIT_BOOT",
+        "CONFIG_DISABLED",
+        "EMULATOR_ONLY",
+        "DEAD_CODE",
+        "TEST_HARNESS_ONLY",
+        "DEBUG",
+        "UNATTRIBUTABLE",
+        "UNIT_TEST_COVERED",
+    }
+)
 CRITICAL = 70  # From this importance on, out of 100.
 ROWS = 5  # Shown per kind. The counts cover all of them.
 

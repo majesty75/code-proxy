@@ -35,6 +35,7 @@ STATES = (
     ("missed", "Missed", "#b82d35"),
     ("unknown", "Unknown", "#a3a3a3"),
 )
+
 AUTHORS = {"person": "Person", "agent": "Triage agent"}
 
 

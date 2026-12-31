@@ -7,8 +7,8 @@ from collections.abc import Callable
 
 from .agents import Agent, AgentFailed, Agents, NeedsLogin
 from .hub import Hub
-from .insights.usage import aggregate
-from .runner import Busy, Stopped
+from .insights.usage import aggregate, combine
+from .runner import Busy, StepFailed, Stopped
 
 log = logging.getLogger(__name__)
 
@@ -19,6 +19,7 @@ class AgentJob:
         self._lock, self._writing, self._stop = threading.Lock(), threading.Lock(), threading.Event()
         self._thread: threading.Thread | None = None
         self.job: dict | None = None  # The last one.
+        self._spent = aggregate([])  # By the sessions of this job that ended.
 
     @property
     def running(self) -> bool:
@@ -51,7 +52,7 @@ class AgentJob:
             if self.running:
                 raise Busy
             work = prepare()
-            self._stop = threading.Event()
+            self._stop, self._spent = threading.Event(), aggregate([])
             self._changed(
                 **about,
                 id=time.time_ns() // 1000,
@@ -72,14 +73,14 @@ class AgentJob:
         self._hub.send({"type": "projects"})
 
     def _used(self, receipt: dict) -> None:
-        self._changed(usage=aggregate([receipt]))
+        self._changed(usage=combine([self._spent, aggregate([receipt])]))
 
     def _run(self, work: Callable[[], str]) -> None:
         try:
             state, message = "done", work()
         except Stopped:
             state, message = "stopped", "Stopped by the user"
-        except (AgentFailed, NeedsLogin) as e:
+        except (AgentFailed, NeedsLogin, StepFailed) as e:
             state, message = "failed", str(e)
         except Exception as e:
             log.exception("The %s agent crashed", self._agent.name)

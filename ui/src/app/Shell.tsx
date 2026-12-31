@@ -3,7 +3,7 @@ import { Activity, Check, Layers, LoaderCircle, Moon, PanelLeft, Search, Sun, X 
 import { Badge, Button, Dialog, IconButton } from '../components/ui'
 import { failed } from '../features/runs/metrics'
 import type { Project, Run, State } from '../lib/api'
-import { shortCommand, started } from '../lib/run'
+import { runName, started } from '../lib/run'
 import { navigate, pages, sections, type Navigate, type Page } from './navigation'
 
 const WIDE = 900 // From this width on, the sidebar starts open.
@@ -172,7 +172,7 @@ export function Shell({ state, project, runs, go, page, online, review, children
                       )}
                     </span>
                     <span className="ellipsis">
-                      {shortCommand(r.inputs.command)}
+                      {runName(r)}
                       <small className="ellipsis">
                         #{r.id}　·　{r.inputs.core}　·　{started(r.created)}
                       </small>

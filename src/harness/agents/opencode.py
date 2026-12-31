@@ -1,11 +1,11 @@
 """Runs an agent in OpenCode, without a window. OpenCode holds the login to the model.
 
 It works in an empty folder, and every action except our own tools is denied. It starts tool_server
-for them. Only token receipts and login errors are read from what it prints.
+for them. Token receipts, reasoning and login errors are read from what it prints. The answer never is.
 
 Confirmed on the lab PC with OpenCode 2.3.2: a --standalone run without a window that uses the login, the
-config keys below, tool calls through MCP, and the format of the token receipts. --title and --model are
-in its help but were not tried. Not confirmed: that it refuses a denied action without waiting for a
+config keys below, tool calls through MCP, and the format of the token receipts. --title, --model and
+--thinking are in its help but were not tried. Not confirmed: several sessions at the same time, that it refuses a denied action without waiting for a
 person, and what it prints when the login is missing.
 """
 
@@ -18,6 +18,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from ..runner import Stopped
@@ -28,6 +29,7 @@ from .tool_server import NAME
 log = logging.getLogger(__name__)
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 LAST_WORDS = 20  # Seconds that OpenCode gets to end by itself once the answer is saved.
+SAID = {"reasoning": "thought", "text": "text"}
 LOGIN = re.compile(
     r"\b(401|unauthori[sz]ed|log ?in|logged out|sign ?in|authenticat\w*|(token|session)( has)? expired)\b",
     re.I,
@@ -52,7 +54,7 @@ class OpenCode:
         empty.mkdir()
         setup = empty / "opencode.json"
         printed, errors = work.folder / "session.jsonl", work.folder / "errors.txt"
-        receipts = Receipts(printed)
+        receipts = Receipts(printed, work.said)
         try:
             setup.write_text(json.dumps(config(work), indent=2), encoding="utf-8")
             code = self._wait(work, empty, printed, errors, receipts)
@@ -104,7 +106,7 @@ class OpenCode:
 def arguments(work: Work) -> list[str]:
     """No session ID: OpenCode only accepts its own kind (ses_...) and makes one by itself."""
     agent = work.agent
-    options = ["run", "--agent", agent.name, "--format", "json", "--archived", "--standalone"]
+    options = ["run", "--agent", agent.name, "--format", "json", "--thinking", "--archived", "--standalone"]
     options += ["--title", agent.title]
     if work.model:
         options += ["--model", work.model]
@@ -160,10 +162,13 @@ def _report(work: Work, receipts: "Receipts", final: bool = False) -> None:
 
 
 class Receipts:
-    """Adds up the steps in the JSON lines. Reads complete lines only. Step IDs are unique within a session."""
+    """Adds up the steps in the JSON lines and passes on what the model said. Reads complete lines only.
+    Step IDs are unique within a session."""
 
-    def __init__(self, path: Path) -> None:
-        self.path = path
+    def __init__(
+        self, path: Path, said: Callable[[str, str, float], None] = lambda kind, text, at: None
+    ) -> None:
+        self.path, self._said = path, said
         self.offset = 0
         self.seen: set[str] = set()
         self.input = self.output = self.cached = 0
@@ -178,9 +183,12 @@ class Receipts:
                         break
                     self.offset += len(line)
                     try:
-                        self._consume(json.loads(line))
+                        event = json.loads(line)
+                        self._consume(event)
                     except (ValueError, KeyError, TypeError, AttributeError):
                         self.incomplete = True
+                    else:
+                        self._pass_on(event)
         return {
             "input": self.input,
             "output": self.output,
@@ -188,6 +196,13 @@ class Receipts:
             "reported": bool(self.seen),
             "partial": self.incomplete or not self.seen,
         }
+
+    def _pass_on(self, event: dict) -> None:
+        """OpenCode prints a part once it is complete, with the time in milliseconds."""
+        kind, part, at = SAID.get(event.get("type")), event.get("part"), event.get("timestamp")
+        text = part.get("text") if isinstance(part, dict) else None
+        if kind and isinstance(text, str) and text.strip():
+            self._said(kind, text.strip(), at / 1000 if isinstance(at, int | float) else time.time())
 
     def _consume(self, event: dict) -> None:
         if event.get("type") != "step_finish":

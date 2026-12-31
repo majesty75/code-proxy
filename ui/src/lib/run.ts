@@ -1,4 +1,4 @@
-import type { Run, RunEvent, Step } from './api'
+import type { Job, Run, RunEvent, Step } from './api'
 
 type Status = 'idle' | 'active' | 'done' | 'failed' | 'stopped'
 
@@ -10,6 +10,12 @@ export function merge(old: RunEvent[], added: RunEvent[]): RunEvent[] {
   return [...byId.values()].sort((a, b) => a.id - b.id)
 }
 
+/** What the triage agent does right now, in one line. */
+export function doingNow(job: Job): string {
+  const busy = job.gaps.filter((g) => g.state === 'running')
+  return busy.length > 1 ? busy.length + ' gaps at the same time' : busy[0]?.doing || 'Starting'
+}
+
 export interface Phase {
   name: string
   steps: (Step & { status: Status; seconds: number | null })[]
@@ -17,8 +23,9 @@ export interface Phase {
   events: RunEvent[]
 }
 
-/** The phases of a run with the state of every step, worked out from its events. */
-export function phases(steps: Step[], run: Run | null, events: RunEvent[]): Phase[] {
+/** The phases of a run with the state of every step, worked out from its events.
+ * triage: whether the triage agent still explains gaps of this run, although it has ended. */
+export function phases(steps: Step[], run: Run | null, events: RunEvent[], triage = false): Phase[] {
   const status: Record<string, Status> = {}
   const times: Record<string, { start: number; end?: number }> = {}
   for (const e of events) {
@@ -29,8 +36,11 @@ export function phases(steps: Step[], run: Run | null, events: RunEvent[]): Phas
   }
   if (run && run.status !== 'running') {
     const ended: Status = run.status === 'failed' ? 'failed' : 'stopped'
-    for (const id in status) if (status[id] === 'active' || status[id] === 'failed') status[id] = ended
+    for (const id in status)
+      if ((status[id] === 'active' && !(triage && id === 'triage')) || status[id] === 'failed')
+        status[id] = ended
   }
+  const over = !!run && run.status !== 'running'
   const found: Phase[] = []
   for (const s of steps) {
     if (found.at(-1)?.name !== s.phase) found.push({ name: s.phase, steps: [], status: 'idle', events: [] })
@@ -43,7 +53,11 @@ export function phases(steps: Step[], run: Run | null, events: RunEvent[]): Phas
     const all = p.steps.map((s) => s.status)
     p.status =
       all.find((x) => x === 'failed' || x === 'stopped') ??
-      (all.every((x) => x === 'done') ? 'done' : all.every((x) => x === 'idle') ? 'idle' : 'active')
+      (all.every((x) => x === 'done' || (over && x === 'idle' && all.includes('done')))
+        ? 'done'
+        : all.every((x) => x === 'idle')
+          ? 'idle'
+          : 'active')
     const ids = new Set(p.steps.map((s) => s.id))
     p.events = events.filter((e) => ids.has(e.step))
   }
@@ -74,6 +88,9 @@ export const savedBytes = (runs: Run[]) =>
 
 /** The command without the program name, which is the same in every run. */
 export const shortCommand = (command: string) => command.trim().replace(/^\S+\s+(?=\S)/, '')
+
+/** What a short list calls a run. An import has a name instead of a command. */
+export const runName = ({ inputs }: Run) => (inputs.imported ? inputs.command : shortCommand(inputs.command))
 
 export const fileName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? ''
 

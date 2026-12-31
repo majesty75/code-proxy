@@ -13,11 +13,14 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 FINDING = {
-    "category": "HOST_TEST_GAP",
+    "category": "GENUINE_TEST_GAP",
     "confidence": "high",
     "summary": "No test gets here.",
     "evidence": [{"claim": "The gap", "type": "source", "ref": ""}],
 }
+
+
+REASONING = {"type": "reasoning", "part": {"id": "part-1", "type": "reasoning", "text": "\nWho calls it?"}}
 
 
 async def main(does: str) -> None:
@@ -37,6 +40,7 @@ async def main(does: str) -> None:
             print(json.dumps({"tool": tool, "error": answer.isError}), flush=True)
             return answer.content[0].text if answer.isError else json.loads(answer.content[0].text)
 
+        print(json.dumps(REASONING | {"timestamp": int(time.time() * 1000)}), flush=True)
         print(
             json.dumps(
                 {

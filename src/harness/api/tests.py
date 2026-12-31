@@ -1,11 +1,33 @@
 """Proposals of the test writer agent, their review, and the tests that exist."""
 
+from collections.abc import Callable
+
 from fastapi import APIRouter, HTTPException, Request
 
-from ..runner import Busy
-from ..testwriter import risk
-from .contracts import Decide, Propose
+from ..runner import Busy, StepFailed
+from ..testwriter import prefix, risk
+from .contracts import Decide, Inputs, Loop, Propose
+from .preflight import require_ready, start_run
 from .services import Services
+
+
+def _start(
+    services: Services,
+    project_id: int,
+    new: Propose,
+    url: str,
+    record: Callable[[str, int], int] | None = None,
+) -> None:
+    project, settings = services.project(project_id), services.settings(project_id)
+    if new.view not in settings.views():
+        raise HTTPException(404, "This project has no such view")
+    axf = services.store.file(project["axfs"].get(settings.image(new.view)))
+    if not axf:
+        raise HTTPException(404, "The AXF file of this gap is not in the project")
+    try:
+        services.writer.start(project, new.view, axf["sha256"], new.gap, url, record)
+    except Busy:
+        raise HTTPException(409, "The test writer is still busy") from None
 
 
 def routes(services: Services) -> APIRouter:
@@ -21,18 +43,37 @@ def routes(services: Services) -> APIRouter:
         """Empty until the project names the macro that registers a test."""
         return writer.tests(services.project(project_id))
 
+    @router.get("/targets")
+    def targets(project_id: int):
+        """Where a new test helps most."""
+        return writer.targets(services.project(project_id))
+
     @router.post("", status_code=202)
     def propose(request: Request, project_id: int, new: Propose):
+        _start(services, project_id, new, f"http://127.0.0.1:{request.url.port}")
+
+    @router.post("/loop", status_code=202)
+    def loop(request: Request, project_id: int, new: Loop):
+        """Proposes, records and judges until the lines of the gap ran. Whoever starts it approves the recordings."""
         project, settings = services.project(project_id), services.settings(project_id)
-        if new.view not in settings.views():
-            raise HTTPException(404, "This project has no such view")
-        axf = store.file(project["axfs"].get(settings.image(new.view)))
-        if not axf:
-            raise HTTPException(404, "The AXF file of this gap is not in the project")
-        try:
-            writer.start(project, new.view, axf["sha256"], new.gap, f"http://127.0.0.1:{request.url.port}")
-        except Busy:
-            raise HTTPException(409, "The test writer is still busy") from None
+        url = f"http://127.0.0.1:{request.url.port or 80}"
+        if new.core not in settings.views().get(new.view, ()):
+            raise HTTPException(422, f"Choose a core of {new.view}, where the gap is")
+        if services.runner.active_id:
+            raise HTTPException(409, "Another run is still active")
+        # The board and the files of this moment, whatever the page changes later.
+        inputs = Inputs(**project["inputs"]).model_copy(update={"core": new.core, "proposal": None})
+        example = inputs.model_copy(update={"command": prefix(inputs.command) + "Test"})
+        require_ready(services, project, example, settings)
+
+        def record(command: str, proposal: int) -> int:
+            chosen = inputs.model_copy(update={"command": command, "proposal": proposal})
+            try:
+                return start_run(services, project_id, chosen, url, loop=True)
+            except HTTPException as error:
+                raise StepFailed(f"The recording could not start. {error.detail}") from None
+
+        _start(services, project_id, new, url, record)
 
     @router.post("/stop", status_code=202)
     def stop(project_id: int):

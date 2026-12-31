@@ -7,7 +7,7 @@ description: Propose how a test can reach one uncovered firmware region whose re
 
 You get **one gap**: lines of the firmware that no recording reached, with the accepted reason. Find a test of the tester that can reach them, and the parameters it needs.
 
-A person reviews your proposal and records it. The recording shows whether the lines ran. So do not claim that it works. Say why it should.
+A person reviews your proposal and records it. If `get_target` says `unattended: true`, the harness records it at once, and you may be asked again with the result. The recording shows whether the lines ran. So do not claim that it works. Say why it should.
 
 ## Rules
 
@@ -34,7 +34,7 @@ A person reviews your proposal and records it. The recording shows whether the l
 
 ## Steps
 
-1. Call `get_target`. Look at `earlier_proposals` first. Do not repeat a command that missed. Find out why it missed.
+1. Call `get_target`. Look at `earlier_proposals` first. Do not repeat a command that missed. `lines_reached` and `test_failed` say what its recording showed. Find out why it missed.
 2. Work out what the controlling condition needs: which host command, which value, which device state or which load.
 3. Call `closest_tests`. A command that already runs the function is the best start. Often one other parameter is enough.
 4. Look for tests that send the command or create the state: `list_tests`, then `search` or `grep` with `code` set to `tester`.
@@ -48,7 +48,7 @@ Stop after 20 tool calls and answer with what you have.
 
 | Kind | Use when | `needs` |
 |---|---|---|
-| `command` | A test that exists can reach it | What must be true before the test, such as a full device, or empty |
+| `command` | A test that exists can reach it | What a person must prepare before the test, such as a full device, or empty. An unattended test that needs something is not recorded, so do not write remarks here |
 | `new_test` | The tester can send what is needed, but no test does it | The commands, values and check that the new test needs |
 | `tester_feature` | The tester cannot do it, such as injecting a NAND error | The feature, and the exact error or state |
 | `none` | No host test can reach it | Why, so that a person can correct the reason of the gap |

@@ -10,11 +10,19 @@ export type Receipt = {
   reported: number
   partial: boolean
 }
+export type Area = { place: string; level: 'high' | 'low' }
 export type Triage = {
   model: string
   minutes: number
   automatic: boolean
   limit: number
+  /** Gaps that are explained at the same time. */
+  parallel: number
+  /** How much files and folders matter. The first one that fits counts. */
+  areas: Area[]
+  /** Files and folders that triage leaves out, and the lines that a gap needs at least. */
+  skip: string[]
+  smallest: number
   weights: Scores
   ratings: Record<Chosen, Scores>
   allowed: Chosen[]
@@ -103,7 +111,14 @@ export interface Inputs {
 }
 /** What a run used. Runs from an older version lack some of it. */
 interface Used {
+  /** Of an imported run: its name. */
   command: string
+  /** Recorded without the harness. Only its coverage is known. */
+  imported?: boolean
+  /** Name of the imported file. */
+  file?: string
+  /** When TRACE32 wrote it, in seconds. */
+  recorded?: number | null
   core: Core
   picked?: Pick<Inputs, 'driver' | 'tester'> & Partial<Pick<Inputs, 'device'>>
   driver?: string
@@ -249,8 +264,9 @@ export interface Settings {
   images: Record<string, string>
   descriptions: Record<string, string>
   summary: { enabled: boolean; minutes: number }
-  /** macro: what registers a test in the tester source, or empty. minutes: for one proposal. */
-  tests: { macro: string; minutes: number }
+  /** macro: what registers a test in the tester source, or empty. minutes: for one proposal.
+   * tries: proposals for the same lines. */
+  tests: { macro: string; minutes: number; tries: number }
   baseline: Baseline
   rates: Rates
 }
@@ -316,7 +332,7 @@ export interface State {
   /** Why the agents cannot run on this PC, or empty. */
   agent_problem: string
 }
-/** Gaps that the triage agent explains, one after the other. */
+/** Gaps that the triage agent explains, some of them at the same time. */
 export interface Job {
   usage: Receipt
   run_id: number | null
@@ -326,8 +342,6 @@ export interface Job {
   /** login: OpenCode has no valid login. */
   state: 'running' | 'done' | 'stopped' | 'failed' | 'login'
   message: string
-  /** What the agent does right now. */
-  doing: string
   gaps: {
     id: string
     module: string
@@ -335,7 +349,22 @@ export interface Job {
     lines: number
     state: 'waiting' | 'running' | 'done' | 'skipped' | 'failed'
     text: string
+    /** What the agent does right now, or empty. */
+    doing: string
+    /** How many AgentStep there are. They are read on their own, because they can be long. */
+    steps: number
   }[]
+}
+/** What the triage agent thought, wrote or did for one gap. problem: an attempt that failed. */
+export interface AgentStep {
+  at: number
+  kind: 'thought' | 'text' | 'tool' | 'problem'
+  /** For a tool its name. */
+  text: string
+  /** Only for a tool, as JSON. The answer is plain text when the call was refused. */
+  arguments?: string
+  answer?: string
+  refused?: boolean
 }
 /** problem says why a device, or adb itself, cannot be used. */
 export interface Devices {
@@ -431,7 +460,12 @@ interface AgentJob {
 /** The link agent looks for rules. */
 export type LinkJob = AgentJob
 /** The test writer proposes a test for one gap. */
-export type TestJob = AgentJob & { view: View; gap: string }
+/** loop: null when the agent only proposes. run: the recording of this try. filled: every line of the gap ran. */
+export type TestJob = AgentJob & {
+  view: View
+  gap: string
+  loop: { try: number; tries: number; run: number | null; filled: boolean } | null
+}
 export type ProposalKind = 'command' | 'new_test' | 'tester_feature' | 'none'
 /** What one recording says about the lines of a proposal. unproven: not complete, so it proves no miss. */
 type Outcome = 'recording' | 'simulated' | 'failed' | 'unproven' | 'missed' | 'partly' | 'reached'
@@ -447,6 +481,8 @@ export interface TestProposal {
   /** Empty unless kind is command. */
   command: string
   state: 'proposed' | 'approved' | 'rejected'
+  /** Who approved or rejected it. */
+  decided_by: 'person' | 'loop' | ''
   created: number
   detail: {
     why: string
@@ -454,11 +490,27 @@ export interface TestProposal {
     warnings: string[]
     evidence: { claim: string; type: string; ref: string }[]
     reason: { category: Chosen; summary: string }
+    /** The job of the loop that asked for it, or null. */
+    loop: number | null
   }
   /** Newest first. */
   recordings: { id: number; outcome: Outcome; reached: number[]; test_failed: boolean }[]
   /** Empty before the first recording. */
   result: ProposalResult | ''
+}
+/** Accepted gaps without an open proposal, the most important first. */
+export interface Targets {
+  total: number
+  /** Gaps that a test could help with, once a person accepts their reason. */
+  to_review: number
+  rows: (TestProposal['target'] & {
+    gap: string
+    view: View
+    area: Area['level'] | ''
+    category: Chosen
+    summary: string
+    importance: number
+  })[]
 }
 /** A test of the tester, read from its source. */
 export interface TestCase {
@@ -529,7 +581,7 @@ type View = string
 export interface Numbers extends Counts {
   ways: number
   ways_seen: number
-  /** Lines that did not run, per category. OPEN is missed and not explained yet. */
+  /** Lines that did not run, per category or status. */
   causes: Partial<Record<Cause, number>>
   gaps: number
   /** Gaps without a reason. */
@@ -537,19 +589,23 @@ export interface Numbers extends Counts {
   /** Gaps whose explanation waits for a person. */
   to_review: number
 }
-/** Categories that a person or the triage agent gives a gap. */
+/** Categories. The triage agent gives a gap one of these, and a person can overrule it. */
 export type Chosen =
-  | 'HOST_TEST_GAP'
-  | 'STATE_DEPENDENT'
-  | 'BACKGROUND'
-  | 'EXPECTED_NOT_OBSERVED'
-  | 'ERROR_RECOVERY'
-  | 'POWER_OR_BOOT'
-  | 'DEVICE_VARIANT'
-  | 'DEAD_CODE_CANDIDATE'
-  | 'UNKNOWN'
-/** The harness sets the others itself. */
-export type Cause = Chosen | 'CORE_UNMEASURED' | 'OVERLAY_UNRESOLVED' | 'TRACE_UNRELIABLE' | 'OPEN'
+  | 'BACKGROUND_IDLE'
+  | 'INIT_BOOT'
+  | 'CONFIG_DISABLED'
+  | 'EMULATOR_ONLY'
+  | 'DEAD_CODE'
+  | 'FAULT_INJECTION'
+  | 'LOAD_PERFORMANCE'
+  | 'TEST_HARNESS_ONLY'
+  | 'DEBUG'
+  | 'UNATTRIBUTABLE'
+  | 'UNIT_TEST_COVERED'
+  | 'TRACE_QUALITY'
+  | 'GENUINE_TEST_GAP'
+/** OPEN is missed and not triaged yet. NOT_MEASURED is unknown, because no recording proves a miss. */
+export type Cause = Chosen | 'OPEN' | 'NOT_MEASURED'
 export interface Finding {
   id: number
   category: Chosen
@@ -574,6 +630,17 @@ export interface Gap {
   lines: number[]
   whole: boolean
   finding: Finding | null
+}
+/** Why triage leaves out a gap. elsewhere: not next to what the chosen run executed. */
+export type LeftOut = 'follows' | 'no_way' | 'no_map' | 'no_source' | 'skipped' | 'small' | 'elsewhere'
+/** total = explained + rejected + viable + all of left_out. */
+export interface Scope {
+  total: number
+  explained: number
+  /** Gaps whose answer a person rejected. */
+  rejected: number
+  viable: number
+  left_out: Partial<Record<LeftOut, number>>
 }
 /** The files and functions that have gaps. */
 export interface GapPlaces {
@@ -665,13 +732,13 @@ export const upload = (project: number, kind: Kind, file: File, image?: Image) =
     file,
   )
 
-export const importCoverage = (
+export const importRun = (
   project: number,
-  about: { core: Core; name: string; complete: boolean },
+  about: { core: Core; name: string; file: string; complete: boolean },
   file: File,
 ) =>
   request<{ id: number }>(
     'POST',
-    `projects/${project}/coverage?${new URLSearchParams({ ...about, complete: String(about.complete) })}`,
+    `projects/${project}/runs/import?${new URLSearchParams({ ...about, complete: String(about.complete) })}`,
     file,
   )

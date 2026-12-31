@@ -19,14 +19,19 @@
   --series-2: #00906b;
   --series-3: #c4730a;
   --series-4: #c2458f;
-  --cat-test: #1181fe;
-  --cat-state: #622cb6;
-  --cat-background: #46c0fb;
-  --cat-expected: #c7b50a;
-  --cat-error: #a6080f;
-  --cat-power: #bf4cc4;
-  --cat-variant: #b27617;
-  --cat-dead: #fe88ba;
+  --cat-idle: #3ac7ff;
+  --cat-boot: #9b86fb;
+  --cat-config: #d7d111;
+  --cat-emulator: #02a69b;
+  --cat-dead: #ff66b6;
+  --cat-fault: #820111;
+  --cat-load: #ad4c01;
+  --cat-harness: #3803cb;
+  --cat-debug: #3a434e;
+  --cat-unattributable: #daa577;
+  --cat-unit: #8a9901;
+  --cat-trace: #87018e;
+  --cat-genuine: #066aee;
   --mono: 'JetBrains Mono Variable', monospace;
   font:
     14px/1.48 'Geist Variable',
@@ -56,14 +61,19 @@
   --series-2: #1fa27d;
   --series-3: #c4801f;
   --series-4: #cf5a9c;
-  --cat-test: #3c90fd;
-  --cat-state: #7342cb;
-  --cat-background: #076c94;
-  --cat-expected: #b0a102;
-  --cat-error: #d5665b;
-  --cat-power: #c861cc;
-  --cat-variant: #885700;
-  --cat-dead: #b4126c;
+  --cat-idle: #90d3fe;
+  --cat-boot: #621ba5;
+  --cat-config: #726e03;
+  --cat-emulator: #03868f;
+  --cat-dead: #e738ac;
+  --cat-fault: #901704;
+  --cat-load: #ff8323;
+  --cat-harness: #8d86ff;
+  --cat-debug: #525873;
+  --cat-unattributable: #b07750;
+  --cat-unit: #ccd619;
+  --cat-trace: #a530c4;
+  --cat-genuine: #1668fa;
 }
 * {
   box-sizing: border-box;
@@ -237,6 +247,7 @@ textarea::placeholder {
   color: var(--muted);
 }
 input[type='checkbox'] {
+  flex: none;
   margin: 0;
   width: 16px;
   height: 16px;

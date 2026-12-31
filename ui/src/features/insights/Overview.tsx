@@ -24,8 +24,8 @@ function Plot({ data, go }: { data: Insights; go: Navigate }) {
     return (
       <Empty>
         No measurements yet.
-        <Button variant="link" onClick={() => go('coverage')}>
-          Import coverage
+        <Button variant="link" onClick={() => go('history')}>
+          Open test runs
         </Button>
       </Empty>
     )
@@ -105,6 +105,8 @@ function WindowTable({ runs, data }: { runs: Run[]; data: Insights }) {
 export function Overview({ project: p, runs, data: d, go }: Props) {
   const [full, toggle] = useState(false)
   const finished = runs.filter((r) => r.status !== 'running')
+  // An import does not say how its test ended.
+  const tested = finished.filter((r) => !r.inputs.imported)
   const pass = finished.filter((r) => outcome(r) === 'Passed').length
   const failures = finished.filter(failed)
   const cores = [...new Set([...Object.keys(p.settings.cores), ...runs.map((r) => r.inputs.core)])]
@@ -118,7 +120,7 @@ export function Overview({ project: p, runs, data: d, go }: Props) {
   const gains = d.trend.filter((t) => t.run_id && recent.has(t.run_id)).reduce((n, t) => n + t.new, 0)
   return (
     <>
-      <Heading actions={<RunActions runs={runs} go={go} />}>Project summary</Heading>
+      <Heading actions={<RunActions project={p} runs={runs} go={go} />}>Project summary</Heading>
       <div className="stack">
         <section className="findings">
           <Sparkles />
@@ -138,11 +140,11 @@ export function Overview({ project: p, runs, data: d, go }: Props) {
                 ? 'No completed runs yet. '
                 : finished.length === 1
                   ? 'Run #' + last.id + ' · ' + outcome(last) + '. '
-                  : pass + ' of ' + finished.length + ' runs passed their test checks. '}
+                  : pass + ' of ' + noun(tested.length, 'run') + ' passed the test checks. '}
               {failures.length > 0 && noun(failures.length, 'attempt') + ' failed or ended unexpectedly. '}
               {d.total
                 ? count(d.reached) + ' of ' + count(d.total) + ' lines in measured images have been reached. '
-                : 'Record a run or import a trace to establish coverage.'}
+                : 'Record or import a test run to establish coverage.'}
               {gains > 0 &&
                 'The latest ' +
                   noun(recent.size, 'run') +
@@ -188,8 +190,8 @@ export function Overview({ project: p, runs, data: d, go }: Props) {
                 <Activity /> Test pass rate
               </>
             }
-            value={share(pass, finished.length)}
-            detail={pass + ' passed · ' + finished.length + ' ended'}
+            value={share(pass, tested.length)}
+            detail={pass + ' passed · ' + tested.length + ' ended'}
           />
           <Metric
             label={

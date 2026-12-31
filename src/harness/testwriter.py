@@ -1,13 +1,14 @@
 """The test writer agent: proposes how a gap with an accepted reason can be reached.
 
 It proposes a test that exists, with parameters, or says what is missing. The code puts the command
-together, so the agent never writes a shell line. A person approves it and starts the recording, and
-the coverage of that recording says whether the lines of the gap ran.
+together, so the agent never writes a shell line. A person approves it and starts the recording, or
+starts a loop that does both for one gap. The coverage of the recording says whether the lines ran.
 """
 
 import re
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -20,11 +21,13 @@ from .coverage import Coverage
 from .hub import Hub
 from .jobs import AgentJob
 from .projects import Projects
+from .runner import Runner, Stopped
+from .scope import RANK, Scope
 from .store import Store
 
-TESTABLE = ("HOST_TEST_GAP", "STATE_DEPENDENT", "BACKGROUND", "ERROR_RECOVERY")
-TRIES = 3  # Proposals for the same lines.
+TESTABLE = ("GENUINE_TEST_GAP", "LOAD_PERFORMANCE", "FAULT_INJECTION", "BACKGROUND_IDLE")
 MAX_LISTED = 60
+MAX_TARGETS = 50
 DEFAULT_PREFIX = "./UfsTester -i "
 # Neither can be undone by a reset. Compared without _ and spaces.
 FORBIDDEN = {
@@ -138,19 +141,37 @@ def acceptable(finding: dict | None) -> str:
 class Session(triage.Session):
     """The tools of WRITER. It works on a gap as triage does."""
 
-    def __init__(self, *args, tests: list[dict], tried: list[dict], command: str, index, save, **kwargs):
+    def __init__(
+        self,
+        *args,
+        tests: list[dict],
+        tried: list[dict],
+        command: str,
+        index,
+        save,
+        reason: dict,
+        loop: bool,
+        **kwargs,
+    ):
         super().__init__(*args, **kwargs)
+        self._reason, self._loop = reason, loop
         self._tests, self._tried, self._before = tests, tried, prefix(command)
         self._index, self._save = index, save
         self._asked: set[str] = set()
 
     def get_target(self) -> dict:
         found = {k: v for k, v in self.get_gap().items() if k not in ("allowed_categories", "tester_source")}
-        reason = self._coverage.findings(self._project["id"], self._axf)[self.gap.id]
+        reason = self._reason
         return found | {
             "reason": {"category": reason["category"], "summary": reason["summary"]} | reason["detail"],
+            "unattended": self._loop,
             "earlier_proposals": [
-                {k: p[k] for k in ("kind", "command", "state", "result")} | {"why": p["detail"]["why"]}
+                {k: p[k] for k in ("kind", "command", "state", "result")}
+                | {
+                    "why": p["detail"]["why"],
+                    "lines_reached": sorted({n for r in p["recordings"] for n in r["reached"]}),
+                    "test_failed": any(r["test_failed"] for r in p["recordings"]),
+                }
                 for p in self._tried
             ],
             "tests": len(self._tests),
@@ -179,7 +200,9 @@ class Session(triage.Session):
 
     def _command(self, recording: dict) -> str:
         run = self._store.run(recording["run_id"]) if recording["run_id"] else None
-        return run["inputs"]["command"] if run else recording["name"]
+        if not run or run["inputs"].get("imported"):
+            return f"{recording['name']} (imported, the command is unknown)"
+        return run["inputs"]["command"]
 
     def list_tests(self, text: str) -> dict:
         words = text.lower().split()
@@ -195,10 +218,10 @@ class Session(triage.Session):
     def record_test(self, proposal: dict) -> dict:
         if self.saved:
             raise ToolError("The proposal for this gap is already saved")
-        command, warnings = "", []
+        command, warnings, harmful = "", [], False
         errors = self._common_errors(proposal)
         if proposal["kind"] == "command":
-            problems, warnings = self._command_problems(proposal)
+            problems, warnings, harmful = self._command_problems(proposal)
             errors += problems
             command = write_command(self._before, proposal["test"], proposal["parameters"])
             if any(p["command"] == command for p in self._tried):
@@ -206,7 +229,9 @@ class Session(triage.Session):
         if errors:
             return {"saved": False, "errors": errors}
         detail = {k: proposal[k] for k in ("test", "parameters", "why", "needs", "evidence")}
-        self.saved = self._save(self.gap, proposal["kind"], command, detail | {"warnings": warnings})
+        self.saved = self._save(
+            self.gap, proposal["kind"], command, detail | {"warnings": warnings, "harmful": harmful}
+        )
         return {"saved": True, "command": command}
 
     def _common_errors(self, p: dict) -> list[str]:
@@ -223,12 +248,16 @@ class Session(triage.Session):
                 errors.append(f"evidence {n}: {problem}")
         return errors
 
-    def _command_problems(self, p: dict) -> tuple[list[str], list[str]]:
-        """Errors for the agent, and warnings for the person who reviews."""
+    def _command_problems(self, p: dict) -> tuple[list[str], list[str], bool]:
+        """Errors for the agent, warnings for the person who reviews, and whether the test may harm the device."""
         test = testlist.find(self._tests, p["test"])
         if not test:
-            return [f"There is no test {p['test'] or 'without a name'}. Use a name from list_tests"], []
-        errors, warnings = [], []
+            return (
+                [f"There is no test {p['test'] or 'without a name'}. Use a name from list_tests"],
+                [],
+                False,
+            )
+        errors, warnings, harmful = [], [], False
         names = [g["name"] for g in p["parameters"]]
         for given in p["parameters"]:
             if not re.fullmatch(testlist.NAME, given["name"]):
@@ -240,6 +269,7 @@ class Session(triage.Session):
         if says := risk(" ".join((test["name"], test["short"], *names))):
             errors.append(f"This test is not allowed, because it {says}")
         elif says := risk(testlist.code(self._index, test["name"])):
+            harmful = True
             warnings.append(f"The code of this test has words that suggest that it {says}. Read it first")
         unknown = [n for n in names if n not in test["parameters"]]
         if unknown:
@@ -250,7 +280,20 @@ class Session(triage.Session):
                     f"{test['name']} does not seem to read {listed}. Check its code. If you are sure, hand it in again"
                 )
             warnings.append(f"The test does not seem to read {listed}")
-        return errors, warnings
+        return errors, warnings, harmful
+
+
+@dataclass
+class Task:
+    """What stays the same for all tries of one job. reason: the accepted one of the gap it began with."""
+
+    project: dict
+    view: str
+    axf: str
+    address: str
+    settings: Settings
+    tests: list[dict]
+    reason: dict
 
 
 class TestWriter(AgentJob):
@@ -258,9 +301,19 @@ class TestWriter(AgentJob):
 
     __test__ = False  # Not a class of tests, whatever pytest thinks.
 
-    def __init__(self, hub: Hub, store: Store, coverage: Coverage, projects: Projects, agents: Agents):
+    def __init__(
+        self,
+        hub: Hub,
+        store: Store,
+        coverage: Coverage,
+        projects: Projects,
+        agents: Agents,
+        scope: Scope,
+        runner: Runner,
+    ):
         super().__init__(hub, agents, WRITER)
-        self._store, self._coverage, self._projects = store, coverage, projects
+        self._runner = runner
+        self._store, self._coverage, self._projects, self._scope = store, coverage, projects, scope
 
     def tests(self, project: dict) -> list[dict]:
         """Raises CodeError when there is no tester source."""
@@ -275,14 +328,42 @@ class TestWriter(AgentJob):
                 runs.setdefault(own, []).append(run)
         return [p | self._judged(p, runs.get(p["id"], [])) for p in self._store.proposals(project["id"])]
 
+    def targets(self, project: dict) -> dict:
+        """The gaps that can get a proposal now, the most important ones first.
+        to_review: how many more there could be, once a person accepts their reason."""
+        settings, proposals = Settings(**project["settings"]), self.proposals(project)
+        rows, seen, to_review = [], set(), 0
+        for view in settings.views():
+            axf = self._store.file(project["axfs"].get(settings.image(view)))
+            for gap in self._scope.gaps(project, view, axf["sha256"]) if axf else ():
+                finding = gap["finding"]
+                # A core and the image that it shares can have the same gap.
+                if (key := (axf["sha256"], gap["id"])) in seen or not finding:
+                    continue
+                seen.add(key)
+                unread = finding["author"] == "agent" and not finding["review"]
+                to_review += unread and finding["category"] in TESTABLE
+                tried = [p for p in proposals if p["axf"] == axf["sha256"] and same_place(p["target"], gap)]
+                if acceptable(finding) or blocked(tried, settings.tests.tries):
+                    continue
+                kept = ("module", "function", "entry", "file", "lines", "area")
+                rows.append(
+                    {k: gap[k] for k in kept}
+                    | {k: finding[k] for k in ("category", "summary")}
+                    | {
+                        "gap": gap["id"],
+                        "view": view,
+                        "importance": settings.triage.importance(finding["category"]),
+                    }
+                )
+        rows.sort(key=lambda r: (-r["importance"], RANK[r["area"]], -len(r["lines"])))
+        return {"total": len(rows), "to_review": to_review, "rows": rows[:MAX_TARGETS]}
+
     def _judged(self, proposal: dict, runs: list[dict]) -> dict:
         target, merged = proposal["target"], None
         if runs:
             merged = self._coverage.merged(proposal["project_id"], proposal["view"], proposal["axf"])
-        keys = [
-            (target["module"], target["function"], target["entry"], target["file"], line)
-            for line in target["lines"]
-        ]
+        keys = keys_of(target)
         found = []
         for run in runs:
             coverage, test = run["result"].get("coverage") or {}, run["result"].get("test") or {}
@@ -297,7 +378,20 @@ class TestWriter(AgentJob):
             )
         return {"recordings": found, "result": overall(found)}
 
-    def start(self, project: dict, view: str, axf: str, gap: str, address: str) -> None:
+    def _tried(self, project: dict, axf: str, gap: dict) -> list[dict]:
+        return [p for p in self.proposals(project) if p["axf"] == axf and same_place(p["target"], gap)]
+
+    def start(
+        self,
+        project: dict,
+        view: str,
+        axf: str,
+        gap: str,
+        address: str,
+        record: Callable[[str, int], int] | None = None,
+    ) -> None:
+        """record: starts a recording of a command for a proposal and returns the run. With it, the job goes on
+        until the lines of the gap ran. Without it, the job ends with one proposal for a person."""
         settings = Settings(**project["settings"])
 
         def prepare() -> Callable[[], str]:
@@ -312,26 +406,29 @@ class TestWriter(AgentJob):
                 raise ToolError(
                     "No tests are known. Enter the macro that registers a test under Project setup, Agents"
                 )
-            tried = [
-                p for p in self.proposals(project) if p["axf"] == axf and same_place(p["target"], found[1])
-            ]
-            if any(p["state"] != "rejected" and p["result"] not in AGAIN for p in tried):
-                raise ToolError(
-                    "There is an open proposal for this gap. Finish or reject it on the Test writer page"
-                )
-            if len(tried) >= TRIES:
-                raise ToolError(f"{TRIES} proposals did not reach this gap. A person has to look at it now")
-            return lambda: self._propose(project, view, axf, gap, address, settings, tests, tried, reason)
+            target = found[1]._asdict()
+            tried = self._tried(project, axf, target)
+            if problem := blocked(tried, settings.tests.tries):
+                raise ToolError(problem)
+            task = Task(project, view, axf, address, settings, tests, reason)
+            if record:
+                return lambda: self._loop(task, target, settings.tests.tries - len(tried), record)
+            return lambda: self._propose(task, target) and "New proposal to review"
 
-        self._begin(project["id"], prepare, view=view, gap=gap)
+        self._begin(project["id"], prepare, view=view, gap=gap, loop=None)
 
-    def _propose(self, project, view, axf, gap, address, settings, tests, tried, reason) -> str:
-        session = self._agents.session(WRITER, project["id"], None, settings.triage.model, gap)
+    def _propose(self, task: Task, gap: dict) -> int:
+        project, loop = task.project, self.job["loop"]
+        session = self._agents.session(WRITER, project["id"], None, task.settings.triage.model, gap["id"])
+        self._spent = self.job["usage"]
 
         def save(gap, kind: str, command: str, detail: dict) -> int:
             target = {k: getattr(gap, k) for k in ("module", "function", "entry", "file", "lines")}
-            detail |= {"reason": {k: reason[k] for k in ("category", "summary")}} | session.about
-            return self._store.add_proposal(project["id"], axf, view, gap.id, target, kind, command, detail)
+            detail |= {"reason": {k: task.reason[k] for k in ("category", "summary")}} | session.about
+            detail["loop"] = self.job["id"] if loop else None
+            return self._store.add_proposal(
+                project["id"], task.axf, task.view, gap.id, target, kind, command, detail
+            )
 
         code = self._projects.code
         target = Session(
@@ -339,31 +436,115 @@ class TestWriter(AgentJob):
             self._coverage,
             code,
             project,
-            view,
-            axf,
-            gap,
+            task.view,
+            task.axf,
+            gap["id"],
             session.about,
             lambda: None,
-            tests=tests,
-            tried=tried,
+            tests=task.tests,
+            tried=self._tried(project, task.axf, gap),
             command=project["inputs"].get("command", ""),
             index=code(project, "", None).index("tester"),
             save=save,
+            reason=task.reason,
+            loop=bool(loop),
         )
         tools = Toolbox(WRITER, target, lambda tool, given: self._changed(doing=DOING[tool](given)))
-        session.run(tools, settings.tests.minutes * 60, self._stop, address, self._used)
-        return "New proposal to review"
+        session.run(tools, task.settings.tests.minutes * 60, self._stop, task.address, self._used)
+        return target.saved
+
+    def _loop(self, task: Task, target: dict, tries: int, record: Callable[[str, int], int]) -> str:
+        """Until all lines of the target ran, or a person has to decide. Returns why it ended."""
+        project_id, gap = task.project["id"], target
+        for number in range(1, tries + 1):
+            state = {"try": number, "tries": tries, "run": None, "filled": False}
+            self._changed(doing="", gap=gap["id"], loop=state)
+            proposal = self._store.proposal(project_id, self._propose(task, gap))
+            if self._stop.is_set():
+                raise Stopped
+            if problem := needs_person(proposal):
+                return problem
+            self._store.decide_proposal(proposal["id"], "approved", proposal["command"], "loop")
+            run_id = record(proposal["command"], proposal["id"])
+            self._changed(doing=f"Recording {proposal['command']}", loop=state | {"run": run_id})
+            self._runner.follow(run_id, self._stop)
+
+            run = self._store.run(run_id)
+            if not run:
+                return f"Run #{run_id} was deleted, so its result is unknown"
+            judged = self._judged(proposal, [run])["recordings"][0]
+            merged = self._coverage.merged(project_id, task.view, task.axf)
+            filled = bool(merged) and all(merged.reached.get(key) for key in keys_of(target))
+            if problem := unclear(run, judged, filled):
+                if self._stop.is_set():
+                    raise Stopped
+                return problem
+            if filled:
+                self._changed(loop=state | {"run": run_id, "filled": True})
+                return f"The gap is closed. Run #{run_id} reached the last of its lines"
+            if self._stop.is_set():
+                raise Stopped
+            # What is left of a gap has another ID. The reason that was accepted for all of it still holds.
+            left = [
+                g for g in self._coverage.gap_list(project_id, task.view, task.axf) if same_place(target, g)
+            ]
+            if not left:
+                return "The lines that are left are not measured any more, so nothing proves a miss"
+            gap = max(left, key=lambda g: len(g["lines"]))
+        return f"Not closed after {tries} {'try' if tries == 1 else 'tries'}. A person has to look at it now"
+
+
+def keys_of(target: dict) -> list[tuple]:
+    """The lines of a target as the merged coverage names them."""
+    return [
+        (target["module"], target["function"], target["entry"], target["file"], line)
+        for line in target["lines"]
+    ]
+
+
+def needs_person(proposal: dict) -> str:
+    """Why the loop must not record a proposal by itself, or empty."""
+    detail = proposal["detail"]
+    if proposal["kind"] != "command":
+        return "No test that exists can do this. The proposal says what is missing"
+    if detail["harmful"]:
+        return "The test may change the device for good. Read the proposal, then approve or reject it"
+    if detail["needs"].strip():
+        return "Something has to be prepared before this test. Read the proposal, then approve or reject it"
+    return ""
+
+
+def unclear(run: dict, judged: dict, filled: bool) -> str:
+    """Why a recording is nothing the loop can go on from, or empty."""
+    name = f"Run #{run['id']}"
+    if judged["outcome"] == "simulated":
+        return f"{name} was simulated, which proves nothing"
+    if judged["outcome"] == "failed":
+        return f"{name} ended without coverage: {run['message'] or run['status']}"
+    if judged["reached"] and judged["test_failed"]:
+        return f"{name} reached lines of the gap, but its test failed. This can be an error in the firmware"
+    if not filled and run["result"].get("verdict") != "accept":
+        return f"The recording of run #{run['id']} is not complete, so it proves no miss"
+    return ""
 
 
 AGAIN = ("missed", "partly", "failed")  # After these, another proposal makes sense.
 
 
-def same_place(target: dict, gap) -> bool:
+def same_place(target: dict, gap: dict) -> bool:
     """A gap that was partly reached has a new ID, but it still shares lines with the old one."""
-    own = (gap.module, gap.function, gap.entry, gap.file)
-    return own == tuple(target[k] for k in ("module", "function", "entry", "file")) and bool(
-        set(target["lines"]) & set(gap.lines)
+    return all(target[k] == gap[k] for k in ("module", "function", "entry", "file")) and bool(
+        set(target["lines"]) & set(gap["lines"])
     )
+
+
+def blocked(tried: list[dict], limit: int) -> str:
+    """Why there is no further proposal for a gap after these, or empty."""
+    if any(p["state"] != "rejected" and p["result"] not in AGAIN for p in tried):
+        return "There is an open proposal for this gap. Finish or reject it on the Test writer page"
+    if len(tried) >= limit:
+        return f"{len(tried)} proposals did not reach this gap. A person has to look at it now"
+    return ""
 
 
 def outcome(run: dict, reached: int, lines: int) -> str:

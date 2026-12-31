@@ -1,5 +1,5 @@
 import pytest
-from test_app import add_project, client, prepared
+from test_app import add_project, client, prepared, save_settings
 from test_coverage import add, export, get, summary, with_states
 
 from harness.agents import Toolbox
@@ -58,7 +58,7 @@ def c(tmp_path):
     c = client(tmp_path / "data")
     add_project(c, ["F"], source_root=tmp_path / "fw")
     prepared(c)
-    c.first = add(c, export(rows()), complete=True, name="tc_one").json()["id"]
+    c.first = add(c, export(rows()), complete=True, name="tc_one").json()["coverage"]
     c.with_tester = lambda: (
         c.put(
             f"/api/projects/{c.project}",
@@ -74,9 +74,12 @@ def gaps(c, **params):
 
 
 def choose(c, gap, category, note=""):
-    return c.post(
-        f"/api/projects/{c.project}/coverage/F/gaps/{gap}", json={"category": category, "note": note}
-    )
+    """An answer of the agent that a person accepted."""
+    store = c.app.state.services.store
+    axf = store.file(store.project(c.project)["axfs"]["F"])["sha256"]
+    finding = store.add_finding(c.project, axf, gap, category, note, "agent", "high")
+    store.review_finding(finding, "accepted")
+    return finding
 
 
 def session(c, agent=TRIAGE, line=7):
@@ -98,7 +101,7 @@ def session(c, agent=TRIAGE, line=7):
 
 
 FINDING = {
-    "category": "HOST_TEST_GAP",
+    "category": "GENUINE_TEST_GAP",
     "confidence": "high",
     "summary": "No test sends more than 3.",
     "controlling_condition": {"file": "src/main.cpp", "line": 6, "text": "if (x > 3)"},
@@ -128,12 +131,10 @@ def test_gaps_are_found_by_file_and_function(c):
     assert gaps(c, **hot | {"entry": 1}) == [] == gaps(c, file="main")
 
 
-def test_a_person_explains_a_gap(c):
+def test_lines_have_the_category_of_their_gap(c):
     first, second, third = (g["id"] for g in gaps(c))
-    assert choose(c, first, "HOST_TEST_GAP", " Needs a big x ").status_code == 201
-    assert choose(c, first, "CORE_UNMEASURED").status_code == 422  # Only the harness can say that.
-    assert choose(c, "0" * 16, "UNKNOWN").status_code == 404
-    assert summary(c)["causes"] == {"HOST_TEST_GAP": 2, "OPEN": 3}
+    choose(c, first, "GENUINE_TEST_GAP", "Needs a big x")
+    assert summary(c)["causes"] == {"GENUINE_TEST_GAP": 2, "OPEN": 3}
     assert [g["id"] for g in gaps(c, unexplained=True)] == [second, third]
     (part,) = get(c, "F/lines", module="main", function="hot(int)", entry=0x1000)
     assert [(g["lines"], g["finding"] and g["finding"]["summary"]) for g in part["gaps"]] == [
@@ -141,33 +142,56 @@ def test_a_person_explains_a_gap(c):
         ([12], None),
     ]
     assert {line["line"]: line["cause"] for line in part["lines"] if line.get("cause")} == {
-        7: "HOST_TEST_GAP",
-        8: "HOST_TEST_GAP",
+        7: "GENUINE_TEST_GAP",
+        8: "GENUINE_TEST_GAP",
         12: "OPEN",
     }
-    assert [f["name"] for f in get(c, "F/functions", module="main", cause="HOST_TEST_GAP")] == ["hot(int)"]
-    assert (len(get(c, "F", cause="OPEN")), get(c, "F", cause="BACKGROUND")) == (1, [])
+    assert [f["name"] for f in get(c, "F/functions", module="main", cause="GENUINE_TEST_GAP")] == ["hot(int)"]
+    assert (len(get(c, "F", cause="OPEN")), get(c, "F", cause="BACKGROUND_IDLE")) == (1, [])
 
     # Another recording reaches line 8. What is left of the gap is not explained, and comes back when that is removed.
-    more = add(c, export(rows(STATES | {8: "ok"}))).json()["id"]
+    more = add(c, export(rows(STATES | {8: "ok"}))).json()["coverage"]
     assert summary(c)["causes"] == {"OPEN": 4}
     c.delete(f"/api/coverage/{more}")
-    assert summary(c)["causes"] == {"HOST_TEST_GAP": 2, "OPEN": 3}
+    assert summary(c)["causes"] == {"GENUINE_TEST_GAP": 2, "OPEN": 3}
 
 
-def test_unknown_lines_get_their_category_from_the_harness(c):
+def test_a_person_overrules_the_agent(c):
+    first = gaps(c)[0]["id"]
+    decide = lambda gap, category: c.post(  # noqa: E731
+        f"/api/projects/{c.project}/coverage/F/gaps/{gap}",
+        json={"category": category, "note": " Only a dump "},
+    )
+    choose(c, first, "GENUINE_TEST_GAP")
+    policy = c.get("/api/projects").json()[0]["settings"]["triage"]
+    save_settings(c, triage=policy | {"allowed": ["GENUINE_TEST_GAP"]})  # This only limits the agent.
+    mine = decide(first, "DEBUG").json()["id"]
+    choose(c, first, "DEAD_CODE")  # A later answer of the agent changes nothing.
+    found = gaps(c)[0]["finding"]
+    assert (found["author"], found["category"], found["summary"]) == ("person", "DEBUG", "Only a dump")
+    assert summary(c)["causes"] == {"DEBUG": 2, "OPEN": 3} and not found["to_review"]
+
+    review = lambda accept: c.post(f"/api/findings/{mine}/review", json={"accept": accept}).status_code  # noqa: E731
+    assert review(True) == 422 and review(False) == 200
+    assert summary(c)["causes"] == {"DEAD_CODE": 2, "OPEN": 3}  # Without it, the agent counts again.
+    for category in ("OPEN", "NOT_MEASURED", "UNKNOWN"):
+        assert decide(first, category).status_code == 422
+    assert decide("0" * 16, "DEBUG").status_code == 404
+
+
+def test_unknown_lines_get_no_category(c):
     c.delete(f"/api/coverage/{c.first}")
     overlay = add(c, export(with_states("ok", "ok", "ok", "ok", "never", "never")), complete=True).json()[
         "id"
     ]
-    assert summary(c)["causes"] == {"OVERLAY_UNRESOLVED": 2}
+    assert summary(c)["causes"] == {"NOT_MEASURED": 2}
     c.delete(f"/api/coverage/{overlay}")
     add(c, export(rows()))
-    assert (summary(c)["causes"], gaps(c)) == ({"TRACE_UNRELIABLE": 5}, [])
+    assert (summary(c)["causes"], gaps(c)) == ({"NOT_MEASURED": 5}, [])
     add_project(c, ["H", "F"], name="b")
     prepared(c)
     add(c, export(rows()), core="H0", complete=True)
-    assert summary(c, "H")["causes"] == {"CORE_UNMEASURED": 5}
+    assert summary(c, "H")["causes"] == {"NOT_MEASURED": 5}
 
 
 def test_the_tools_answer_for_their_gap(c):
@@ -241,6 +265,8 @@ def test_the_tools_refuse_what_they_cannot_answer(c, tool, arguments, says):
         ({"confidence": "sure"}, "confidence must be"),
         ({"summary": " "}, "summary is empty"),
         ({"controlling_condition": None}, "controlling_condition is missing"),
+        ({"category": "UNKNOWN"}, "category must be"),
+        ({"confidence": "low"}, "missing_evidence is empty"),
         (
             {"controlling_condition": {"file": "src/main.cpp", "line": 6, "text": "if (x > 4)"}},
             "text is not at line 6",
@@ -305,10 +331,7 @@ def test_a_finding_is_saved_once_and_reviewed(c):
         return c.post(f"/api/findings/{finding}/review", json={"accept": accept}).status_code
 
     assert review(saved["id"], True) == 200
-    assert (summary(c)["to_review"], summary(c)["causes"]["HOST_TEST_GAP"]) == (0, 2)
-    mine = choose(c, gaps(c)[0]["id"], "BACKGROUND").json()["id"]  # A person overrules the agent.
-    assert summary(c)["causes"] == {"BACKGROUND": 2, "OPEN": 3}
-    review(mine, False)
+    assert (summary(c)["to_review"], summary(c)["causes"]["GENUINE_TEST_GAP"]) == (0, 2)
     review(saved["id"], False)
     assert summary(c)["causes"] == {"OPEN": 5} and review(999, True) == 404
 
@@ -325,3 +348,10 @@ def test_with_the_tester_source_a_sure_finding_needs_no_review(c):
     }
     c.delete(f"/api/projects/{c.project}")
     assert c.app.state.services.store._all("SELECT * FROM findings") == []
+
+
+@pytest.mark.parametrize("change", [{"category": "DEAD_CODE"}, {"confidence": "low"}])
+def test_an_answer_without_a_condition_goes_to_a_person(c, change):
+    c.with_tester()
+    unsure = FINDING | {"controlling_condition": None, "missing_evidence": ["Who calls it"]} | change
+    assert session(c)("record_finding", finding=unsure).json() == {"saved": True, "needs_review": True}

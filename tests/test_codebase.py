@@ -51,7 +51,7 @@ def record(c):
     ]
     data = export(rows, program="FCore", module="dispatch", srcpath=HANDLERS)
     params = {"core": "F", "name": "tc", "complete": True}
-    answer = c.post(f"/api/projects/{c.project}/coverage", params=params, content=data)
+    answer = c.post(f"/api/projects/{c.project}/runs/import", params=params, content=data)
     assert answer.status_code == 201, answer.text
 
 

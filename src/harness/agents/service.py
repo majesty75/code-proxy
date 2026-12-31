@@ -77,11 +77,12 @@ class Session:
         stop: threading.Event,
         address: str,
         used: Callable[[dict], None] = lambda receipt: None,
+        said: Callable[[str, str, float], None] = lambda kind, text, at: None,
     ) -> None:
         """Returns once the answer is saved. Raises what Backend.run raises.
 
         used: is told the tokens of this session whenever they change. Every started session is counted,
-        also when it fails or when its tokens stay unknown."""
+        also when it fails or when its tokens stay unknown. said: is told what the model says, see Work."""
         agents = self._agents
         agents.check()
         folder = agents.folder(self._agent, self._project_id) / self.name
@@ -108,6 +109,7 @@ class Session:
                     seconds=seconds,
                     stop=stop,
                     used=count,
+                    said=said,
                     address=address,
                     token=token,
                 )

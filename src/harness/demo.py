@@ -13,13 +13,19 @@ LOOPS, LOOKS = 8, 5  # Test loops, and samples of the trace in each of them.
 BEFORE, NEW, TOTAL = 1240, 86, 2100  # Lines of the simulated inventory.
 # Function, lines, category, confidence and reason of the simulated gaps.
 CLOSED = (
-    ("PowerLossReplay", range(118, 131), "ERROR_RECOVERY", "high", "Only a cut supply starts the replay."),
-    ("PurgeQueueDrain", range(402, 409), "BACKGROUND", "medium", "Runs when the queue is idle for long."),
+    ("PowerLossReplay", range(118, 131), "FAULT_INJECTION", "high", "Only a cut supply starts the replay."),
+    (
+        "PurgeQueueDrain",
+        range(402, 409),
+        "BACKGROUND_IDLE",
+        "medium",
+        "Runs when the queue is idle for long.",
+    ),
 )
 LEFT = (
-    ("WriteBoosterFlush", range(77, 96), "HOST_TEST_GAP", "high", "No test fills the write booster."),
-    ("RefreshBlock", range(210, 219), "STATE_DEPENDENT", "medium", "Needs blocks with many read cycles."),
-    ("LegacyMapEntry", range(33, 38), "UNKNOWN", "low", "The caller was not found."),
+    ("WriteBoosterFlush", range(77, 96), "GENUINE_TEST_GAP", "high", "No test fills the write booster."),
+    ("RefreshBlock", range(210, 219), "LOAD_PERFORMANCE", "medium", "Needs blocks with many read cycles."),
+    ("LegacyMapEntry", range(33, 38), "DEAD_CODE", "low", "No caller was found."),
 )
 
 
@@ -29,7 +35,7 @@ def _gap(n: int, function: str, lines: range, category: str, confidence: str, su
         "confidence": confidence,
         "summary": summary,
         "author": "agent",
-        "to_review": category == "UNKNOWN",
+        "to_review": confidence == "low",
     }
     return {
         "id": f"simulated-{n}",

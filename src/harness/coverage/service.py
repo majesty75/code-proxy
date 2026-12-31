@@ -2,13 +2,10 @@
 
 import gzip
 import hashlib
-import logging
 import shutil
-import tempfile
 import threading
 import time
 from collections import Counter, defaultdict
-from collections.abc import Callable
 from pathlib import Path, PureWindowsPath
 
 from .. import gaps
@@ -19,8 +16,6 @@ from .blocks import NO_STATE, Block, CoverageError, pack
 from .export import choose_program, only_data, read_export
 from .locate import find_source
 from .merge import Merged
-
-log = logging.getLogger(__name__)
 
 MAX_MERGED_VIEWS = 6
 MAX_JUMP = 60  # Longer stretches without code split the shown source of a function.
@@ -64,11 +59,10 @@ class Coverage:
             del blocks[block]
         layout = sorted(blocks)
         with self._lock:
-            if any(
-                r["sha256"] == sha and r["core"] == core
-                for r in self._store.coverage_runs(project_id, axf_sha)
-            ):
-                raise CoverageError(f"This export is already imported for core {core}")
+            for r in self._store.coverage_runs(project_id, axf_sha):
+                if r["sha256"] == sha and r["core"] == core:
+                    where = f" as run #{r['run_id']}" if r["run_id"] else ""
+                    raise CoverageError(f"This export is already imported for core {core}{where}")
             known = self._store.coverage_blocks(axf_sha)
             if known and known != layout:
                 other = len(set(known) ^ set(layout))
@@ -106,33 +100,6 @@ class Coverage:
             if sha:
                 (self._folder / f"{sha}.xml.gz").unlink(missing_ok=True)
 
-    def upgrade(self, owner: Callable[[str], tuple[int, Path] | None]) -> None:
-        """Reads the kept exports again that an older version stored with less detail.
-        owner: project and path of an AXF."""
-        for old in self._store.old_measurements():
-            kept, found = self._folder / f"{old['sha256']}.xml.gz", owner(old["axf"])
-            if not found or not kept.exists():
-                log.warning("Coverage %s cannot be read again, its AXF or export is gone", old["name"])
-                continue
-            with tempfile.TemporaryDirectory(dir=self._folder) as folder:
-                export = Path(folder, "export.xml")
-                with gzip.open(kept) as raw, export.open("wb") as out:
-                    shutil.copyfileobj(raw, out)
-                try:
-                    self.add(
-                        found[0],
-                        export,
-                        found[1],
-                        old["axf"],
-                        old["core"],
-                        old["name"],
-                        bool(old["complete"]),
-                        old["run_id"],
-                    )
-                except CoverageError as e:
-                    log.warning("Coverage %s could not be read again: %s", old["name"], e)
-        self._store.drop_old_measurements()
-
     def _view(self, project_id: int, view: str, axf_sha: str) -> Merged | None:
         project = self._store.project(project_id)
         members = Settings(**project["settings"]).views().get(view) if project else None
@@ -141,7 +108,8 @@ class Coverage:
         runs = [r for r in self._store.coverage_runs(project_id, axf_sha) if r["core"] in members]
         if not runs:
             return None
-        key = (project_id, axf_sha, members, *(r["id"] for r in runs))
+        # An import gets its test run after it was added.
+        key = (project_id, axf_sha, members, *((r["id"], r["run_id"]) for r in runs))
         with self._lock:
             return self._cached(key, project_id, axf_sha, members)
 

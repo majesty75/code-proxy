@@ -25,7 +25,7 @@ it('filters the test runs and says when none match', async () => {
   const user = userEvent.setup()
   const go = vi.fn<Navigate>()
   const failed = run({ id: 8, status: 'failed', inputs: { core: 'DSP0', command: 'erase' } })
-  render(<History runs={[failed, run({ result: { usage: receipt() } })]} go={go} />)
+  render(<History project={ready} runs={[failed, run({ result: { usage: receipt() } })]} go={go} />)
   expect(screen.getAllByRole('row')).toHaveLength(3)
   await user.selectOptions(screen.getByLabelText('Filter status'), 'Failures')
   expect(screen.getAllByRole('row')).toHaveLength(2)
@@ -44,7 +44,7 @@ it('deletes the selected runs that the page shows, but no active one', async () 
     run({ id: 8, status: 'failed', message: 'x' }),
     run({ result: { folder: '/runs/7', files, coverage } }),
   ]
-  render(<History runs={runs} go={() => {}} />)
+  render(<History project={ready} runs={runs} go={() => {}} />)
   const button = () => screen.getByRole<HTMLButtonElement>('button', { name: /^Delete selected/ })
   expect(button().disabled).toBe(true)
   expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Select run #9' }).disabled).toBe(true)
@@ -93,4 +93,27 @@ it('sends a project without cores to its setup', async () => {
   const empty = project({ settings: settings({ cores: {}, images: {} }) })
   render(<NewRun project={empty} demo go={go} refresh={refresh} />)
   expect(screen.getByText('Configure a project core first.')).toBeTruthy()
+})
+
+it('imports a test run and opens it, once a core has an AXF', async () => {
+  serve({ 'POST projects/1/runs/import': { id: 21 } })
+  const user = userEvent.setup()
+  const go = vi.fn<Navigate>()
+  const imported = run({ id: 20, inputs: { core: 'F', command: 'Night test', imported: true } })
+  const button = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Import test run' })
+  const view = render(<History project={ready} runs={[imported, run()]} go={go} />)
+  expect(button().disabled).toBe(true)
+  expect(screen.getByText('1 imported')).toBeTruthy()
+  await user.selectOptions(screen.getByLabelText('Filter status'), 'Imported')
+  expect(screen.getAllByRole('row')).toHaveLength(2)
+
+  const withAxf = { ...ready, axfs: { F: { ...file(3, 'axf', 'F.axf'), stats: null } } }
+  view.rerender(<History project={withAxf} runs={[imported]} go={go} />)
+  await user.click(button())
+  await user.upload(screen.getByLabelText('ListLine XML'), new File(['<x/>'], 'fcore.xml'))
+  await user.type(screen.getByLabelText('Run name'), 'Idle')
+  await user.click(screen.getByRole('checkbox', { name: /Full capture/ }))
+  await user.click(screen.getByRole('button', { name: 'Import' }))
+  await waitFor(() => expect(go).toHaveBeenCalledWith(21))
+  expect(calls.at(-1)!.path).toBe('projects/1/runs/import?core=F&name=Idle&file=fcore.xml&complete=true')
 })

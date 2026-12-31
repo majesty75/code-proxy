@@ -23,7 +23,6 @@ export function scorePilot(raw: unknown) {
   if (!Array.isArray(raw) || !raw.length) throw new Error('Supply a non-empty array of adjudicated cases.')
   const ids = new Set<string>()
   let correct = 0,
-    unknown = 0,
     failures = 0,
     high = 0
   const errors: string[] = []
@@ -44,7 +43,6 @@ export function scorePilot(raw: unknown) {
       !id.trim() ||
       ids.has(id) ||
       !category(reference) ||
-      reference === 'UNKNOWN' ||
       (prediction !== null && (!category(prediction) || !LEVELS.some((level) => level === confidence)))
     )
       throw new Error('Check case IDs, categories and confidence.')
@@ -65,7 +63,6 @@ export function scorePilot(raw: unknown) {
         if (!EXCLUSIONS.includes(reference)) exclusions.wrong++
       }
     }
-    if (prediction === 'UNKNOWN') unknown++
     if (confidence === 'high' && prediction !== null) {
       high++
       if (reference !== prediction) errors.push(id)
@@ -75,5 +72,5 @@ export function scorePilot(raw: unknown) {
     row.set(key, (row.get(key) ?? 0) + 1)
     matrix.set(reference, row)
   }
-  return { correct, unknown, failures, high, errors, matrix, levels, recall, exclusions, total: ids.size }
+  return { correct, failures, high, errors, matrix, levels, recall, exclusions, total: ids.size }
 }

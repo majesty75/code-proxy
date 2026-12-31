@@ -3,13 +3,15 @@
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 
-from ..runner import Busy
+from ..configuration import Identifier
 from .contracts import Inputs
-from .preflight import problems, require_approved, require_core, snapshot
+from .preflight import problems, require_core, start_run
 from .services import Services
 
 
@@ -25,22 +27,43 @@ def routes(services: Services) -> APIRouter:
 
     @router.post("/api/projects/{project_id}/runs", status_code=201)
     def start(request: Request, project_id: int, new: Inputs):
-        project, settings = services.project(project_id), services.settings(project_id)
-        require_core(settings, new.core)
-        if new.proposal is not None:
-            require_approved(store.proposal(project_id, new.proposal), new, settings)
-        store.change_project(project_id, inputs=new.model_dump(exclude={"proposal"}))
-        if not new.command.strip():
-            raise HTTPException(422, "Enter a test command")
-        # A simulated run opens no files, so it only needs a command.
-        missing = [] if services.demo else problems(project, new, settings, store, services.list_devices())
-        if missing:
-            raise HTTPException(422, missing[0]["text"])
-        config = settings.model_dump() | {"callback_url": f"http://127.0.0.1:{request.url.port or 80}"}
-        try:
-            return {"id": runner.start(project_id, snapshot(project, new, settings, store), config)}
-        except Busy:
-            raise HTTPException(409, "Another run is still active") from None
+        url = f"http://127.0.0.1:{request.url.port or 80}"
+        return {"id": start_run(services, project_id, new, url)}
+
+    @router.post("/api/projects/{project_id}/runs/import", status_code=201)
+    async def import_run(
+        request: Request,
+        project_id: int,
+        core: Identifier,
+        name: str = "",
+        file: str = "",
+        complete: bool = False,
+    ):
+        """A test run that was recorded without the harness. The request body is the XML export."""
+        project = services.project(project_id)
+        image = require_core(services.settings(project_id), core)
+        axf = store.file(project["axfs"].get(image))
+        if not axf:
+            raise HTTPException(422, f"This project has no {image} AXF file, which core {core} needs")
+        file = file.replace("\\", "/").rsplit("/", 1)[-1].strip()
+        with tempfile.TemporaryDirectory(dir=services.data, prefix="import-") as folder:
+            export = Path(folder, "export.xml")
+            with await run_in_threadpool(export.open, "wb") as out:
+                async for part in request.stream():
+                    await run_in_threadpool(out.write, part)
+            added = await run_in_threadpool(
+                services.imports.add,
+                project,
+                export,
+                axf,
+                services.projects.path(axf),
+                core,
+                name.strip() or file or "Unnamed",
+                file,
+                complete,
+            )
+        services.coverage_changed()
+        return added
 
     @router.get("/api/runs/{run_id}")
     def run(run_id: int):
@@ -59,10 +82,7 @@ def routes(services: Services) -> APIRouter:
             raise HTTPException(409, "Stop this run first")
         if files:
             services.remove_files([found])
-        for coverage_id in store.coverage_of_run(run_id):
-            services.coverage.remove(coverage_id)
-        store.remove_run(run_id)
-        services.projects.changed()
+        services.delete_run(run_id)
 
     @router.post("/api/runs/{run_id}/stop", status_code=202)
     def stop(run_id: int):

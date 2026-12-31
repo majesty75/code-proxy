@@ -1,6 +1,7 @@
 """How well the recording and triage work goes. Every ratio comes with the counts behind it.
 
-Simulated and unfinished runs never count. A value without a cohort is None, not zero.
+Simulated and unfinished runs never count, and imported ones only where they closed gaps.
+A value without a cohort is None, not zero.
 """
 
 from collections.abc import Mapping
@@ -21,9 +22,10 @@ def operations(
     reviewed: int,
 ) -> dict:
     """decisions: findings of the triage agent. repeat: from Coverage.repeated(). reviewed: distinct gaps."""
-    ended = [run for run in runs if not run["simulated"] and run["status"] != "running"]
+    real = [run for run in runs if not run["simulated"] and run["status"] != "running"]
+    ended = [run for run in real if not run["inputs"].get("imported")]
     closing = [
-        run for run in ended if eligible(run["status"], run["result"]) and run["result"].get("closures")
+        run for run in real if eligible(run["status"], run["result"]) and run["result"].get("closures")
     ]
     timed = [run for run in ended if run["result"].get("board_seconds")]
     spent = cost(usage, rates)
@@ -62,10 +64,15 @@ def operations(
 
 
 def _diagnosis(runs: list[dict], decisions: list[dict]) -> dict:
-    """Minutes from the start of a run to its first saved finding, including the recording itself."""
+    """Minutes from the start of a run to its first saved finding, including the recording itself.
+    Triage that someone started after the run says nothing about this time."""
     first: dict[int, float] = {}
     for decision in decisions:
         if decision["run_id"] is not None:
             first[decision["run_id"]] = min(decision["created"], first.get(decision["run_id"], float("inf")))
-    minutes = [(first[run["id"]] - run["created"]) / 60 for run in runs if run["id"] in first]
+    minutes = [
+        (first[run["id"]] - run["created"]) / 60
+        for run in runs
+        if first.get(run["id"], float("inf")) <= (run["finished"] or 0)
+    ]
     return {"median_minutes": median(minutes) if minutes else None, "runs": len(minutes)}
